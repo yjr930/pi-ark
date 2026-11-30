@@ -312,7 +312,7 @@ Delete 会影响 Session 数据。确认对话框会显示即将删除的 Sessio
 
 每个 Session row 使用单行布局，较长标题会省略。列表不直接显示更新时间；将鼠标停在 Session row 上时，浏览器 tooltip 按 `Last Updated: xxxx-xx-xx xx:xx:xx` 显示最近更新时间。
 
-Session row 会显示当前状态：旋转图标表示 Agent 正在运行；绿色圆点表示该 Session 处于 Ready 且有尚未查看的新输出；感叹号表示最近一次 Agent run 发生错误。Running 和 Error 期间暂时隐藏绿色圆点，未查看的输出记录继续保留，回到 Ready 后恢复对应的提示。在可见的 Agent 页面查看该 Session 后，浏览器确认当时的更新序号，圆点随之消失。较旧的状态响应会保留已经确认的查看进度。这份查看记录保存在当前浏览器页面的内存中，切换 Workspace 后返回仍然保留，刷新页面后重新加载。Error 图标会保留到下一次运行更新状态。Question 状态显示属于后续计划，当前 Agent runtime 尚未提供显式 question state。
+Session row 会显示当前状态：旋转图标表示 Agent 正在运行；绿色圆点表示该 Session 处于 Ready 且有尚未查看的新输出；感叹号表示最近一次 Agent run 发生错误。Running 和 Error 期间暂时隐藏绿色圆点，未查看的输出记录继续保留，回到 Ready 后恢复对应的提示。在可见的 Agent 页面查看该 Session 后，浏览器确认当时的更新序号，圆点随之消失。较旧的状态响应会保留已经确认的查看进度。这份查看记录保存在当前浏览器页面的内存中，切换 Workspace 后返回仍然保留，刷新页面后重新加载。Error 图标会保留到下一次运行更新状态。Session 存在待答的阻塞问题时，Session row 显示提问图标。
 
 ### 使用 Session group
 
@@ -356,7 +356,7 @@ Composer 为空时显示 `Send message here`。在 composer 中输入内容并�
 
 输入 `/` 会打开内置命令、skill 与扩展命令列表，输入 `$` 打开 MCP server 列表，输入 `@` 打开当前 Workspace 的文件列表。继续输入关键词收窄候选；`$` 后面写 `server/` 可以列出该 server 的工具。用 ArrowUp 和 ArrowDown 选择，Enter 或 Tab 插入，Esc 关闭。内置命令包括 `/compact` 和 `/reload`。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。
 
-要刷新当前主 Session 的工具，请从 `/` 候选中选中 `/reload`，插入后再按 Enter 执行。命令不接受参数。Pi-Ark 会重新加载会话资源（扩展、MCP 配置、Skills 和项目上下文文件，例如 `AGENTS.md`）。Session 有未完成的工作或队列消息时，请等待处理完成后重试；还有待答问题时，请先回答或选择 Unanswered（后台提问也需要处理）。
+要刷新当前主 Session 的工具，请从 `/` 候选中选中 `/reload`，插入后再按 Enter 执行。命令不接受参数。Pi-Ark 会重新加载会话资源（扩展、MCP 配置、Skills 和项目上下文文件，例如 `AGENTS.md`）。Session 有未完成的工作或队列消息时，请等待处理完成后重试；还有待答的阻塞问题时，请先回答或选择 Unanswered。
 
 刷新结果显示在标题旁，成功时显示 `Session resources reloaded`。Pi-Ark 保留会话状态（历史记录、活动分支、模型和 thinking level）。输入框在请求发出时清除命令，保留已有附件和刷新期间新输入的草稿。下一次模型请求使用最新的指令和可用工具。Pi-Ark 在后台连接已启用的 MCP server。你可以在 Settings → MCP 查看连接状态和诊断。
 
@@ -413,12 +413,14 @@ Compact 的收起高度为普通工具行的 3 倍，并显示压缩耗时、压
 
 ### 回答 Agent 的提问
 
-Agent 需要你确认或选择时，会在会话中显示一张问题卡片。
+Agent 需要你确认或选择时，会在会话中显示一张问题卡片；不阻塞 Agent 的后台问题显示在 Composer 顶部的问题面板中。
 
 - 单选问题点击一个选项；多选问题可以点击多个选项；每个问题都可以在输入行填写自己的答案。
 - 完成后点击 Submit answers 提交，Agent 收到答案后继续。
 - 不想回答时点击 Unanswered，或者直接发送下一条 message；Agent 会收到未作答，并按自己的判断继续。
-- 副标题为 `Answer when you have time` 的问题不阻塞 Agent，你可以稍后在卡片上作答；已经作答或放弃的卡片保留结果，可以回看。
+- 副标题为 `Answer when you have time` 的问题不阻塞 Agent。它显示在 Composer 顶部，可以同时存在多个；选择或填写后点击 `Send answer`，Session 正在运行时答案作为 Steering 消息插入，空闲时立即发送。答案在会话中以 `[问题回答] Q3` 开头。
+- 点击问题卡片上的 `Close`、关闭图标或面板的 `Close all` 可以关闭后台问题。关闭后 Agent 不会收到取消通知，正在运行的任务继续。
+- 已答或放弃的阻塞问题卡片保留结果，可以回看；后台问题提交或关闭后从面板移除。
 
 ### 批准删除命令
 

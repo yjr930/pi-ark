@@ -53,7 +53,7 @@ export function createQuestionTools(ask: BlockingQuestionDispatch, askBackground
   const background = defineTool({
     name: QUESTION_BACKGROUND,
     label: "Background question",
-    description: "Ask the user a group of questions without pausing the run. The call returns at once with status pending and a short token such as Q1. Continue with work that does not depend on the answer, and state which question is still open before ending the turn. The answer arrives later as a separate message starting with [问题回答] or [问题取消] that restates the question. At most one question group stays open in a session; starting a new group cancels the previous one.",
+    description: "Ask the user a group of questions without pausing the run. The call returns at once with status pending and a short token such as Q1. The question stays in a panel above the user's composer while the run continues. When the user answers, the answer arrives later as a steering user message starting with [问题回答] that restates the question. The user may close one or more open questions without answering; treat a closed question as dropped. Several background question groups may stay open at once. Continue with work that does not depend on the answer, and state which question is still open before ending the turn.",
     promptSnippet: "Ask the user a non-blocking question group and keep working",
     promptGuidelines: [...SHARED_GUIDELINES, "Use the background question tool only when the current work does not depend on the answer, and keep working after the call returns."],
     parameters,

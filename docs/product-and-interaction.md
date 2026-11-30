@@ -62,7 +62,7 @@ Session 标题优先使用用户设置的名称，其次使用首条 user messag
 
 Session row 的右侧状态区域使用以下优先级：Agent 正在运行时显示 warning color spinner；最近一次 Agent run 以 error 结束时显示 danger color 感叹号；Session 处于 Ready 且有尚未查看的输出时显示绿色 unread dot。Running 和 Error 期间暂时隐藏 unread dot，未查看的输出记录继续保留，回到 Ready 后恢复对应的提示。在可见的 Agent 页面查看对应 Session 后，当前浏览器确认当时的更新序号并清除 unread dot。较旧的状态响应会保留已经确认的查看进度。Error 状态持续到下一次 Agent run 更新状态。Server process 提供当前运行状态。已查看记录保存在当前浏览器中，刷新网页后仍使用该进度判断后续输出。
 
-当前 Web Agent runtime 没有显式 question lifecycle。Question indicator 是计划能力，后续在 runtime 提供 question state 和 answer API 后加入 Sidebar 状态优先级。
+Session 存在待答的阻塞问题时，Session row 显示提问图标；后台问题不改变 Session 列表状态。
 
 每个 Session 提供以下操作：
 
@@ -129,15 +129,21 @@ Compact 的收起高度为普通 tool row 的 3 倍。收起时显示 Duration�
 
 ### Agent 提问
 
-Agent 可以通过提问工具向用户提交一个带选项的问题组。问题组以卡片形式显示在发起提问的 assistant message 中，替换普通 tool row。
+Agent 可以通过提问工具向用户提交一个带选项的问题组。阻塞问题以卡片形式显示在发起提问的 assistant message 中，替换普通 tool row；后台问题显示在 Composer 顶部的问题面板中，不进入会话流。
 
-- 卡片 header 显示提问图标、`Question` 标题、阻塞或后台提问的副标题（`Answer to continue` 与 `Answer when you have time`），以及 `Waiting`、`Answered`、`Unanswered` 状态。
+- 阻塞卡片 header 显示提问图标、`Question` 标题、副标题 `Answer to continue`，以及 `Waiting`、`Answered`、`Unanswered` 状态。
 - 待答卡片逐个显示问题：可选的 header、问句、选项按钮和自由输入行。单选点击后替换选择，多选可以叠加；选项可以带描述。一组问题全部列在卡片里，选项在整行宽度内单列竖排。每个问题带序号，卡片底部显示已答数量与总数。
 - 卡片底部提供 `Unanswered` 与 `Submit answers`。整组至少有一个选项或自由输入时才能提交，提交期间按钮显示 Sending。全部问题已答时，已答数量使用就绪色。
 - 已答卡片显示最终选择与自由输入，放弃卡片显示放弃原因，两者都不再响应点击。
-- 后台提问返回后会话继续运行，卡片保持可点击，用户可以在有空时作答。
 - 阻塞提问等待作答时，header status 显示 `Waiting for answer`；Session 列表中对应的 Session 显示提问图标。
-- 用户直接发送新 message 时，未作答的问题被记为 Unanswered，新 message 按当前运行状态发送或进入 Follow-up Queue。
+- 用户直接发送新 message 时，未作答的阻塞问题被记为 Unanswered，新 message 按当前运行状态发送或进入 Follow-up Queue。
+
+后台问题在 Composer 顶部显示为独立面板，会话继续运行。
+
+- 面板 header 显示 `Questions`、待答数量与 `Close all`；多张卡片纵向排列，超出高度时面板内部滚动。
+- 每张卡片显示编号（形如 `Q3 · Question`）、副标题 `Answer when you have time`、问题与选项。卡片底部提供 `Close` 与 `Send answer`，header 提供关闭图标。
+- 提交后卡片立即消失。Session 正在运行时，答案先进入 Queue 并标记为 Steering，在当前回合的工具调用结束后生效，排在 Follow-up 消息之前；Session 空闲时，答案立即作为 user message 进入会话。答案消息以 `[问题回答] Q3` 开头。
+- 关闭只移除该问题，Agent 不会收到取消通知；新 message、Stop 和会话回滚都保留后台问题。
 
 问题卡片使用 `--fs-*` 字号变量，与 Appearance 中的整体字号倍率一起缩放。
 

@@ -134,6 +134,19 @@ for (const hideReasoning of [false, true]) {
     assert.equal(separated.some((group) => group.type === "tools" && group.calls.some((call) => call.name === "subagent")), false);
   }
 }
+const backgroundCall = (id: string): ContentBlock => ({ type: "toolCall", id, name: "question_background", arguments: { questions: [{ question: "Pick one", options: [{ label: "A" }, { label: "B" }] }] } });
+const backgroundTurn: AgentMessage[] = [
+  { role: "user", content: "Ask me", timestamp: 1 },
+  { role: "assistant", content: [{ type: "text", text: "The question is above the composer." }, backgroundCall("bg-1")], timestamp: 2 },
+  { role: "toolResult", toolName: "question_background", toolCallId: "bg-1", content: [{ type: "text", text: "{\"status\":\"pending\"}" }], timestamp: 3 },
+  { role: "assistant", content: [{ type: "text", text: "Waiting while I continue." }], timestamp: 4 },
+];
+const backgroundSegments = buildConversationSegments(backgroundTurn, false);
+assert.equal(backgroundSegments.some((segment) => segment.type === "collapsed"), false);
+assert.equal(buildToolCallGroups(backgroundTurn, new Set()).every((group) => group.type === "message"), true);
+const mixedBackgroundGroup = buildToolCallGroups([{ role: "assistant", content: [backgroundCall("bg-2"), { type: "toolCall", id: "read-2", name: "read", arguments: { path: "README.md" } }] }], new Set());
+assert.equal(mixedBackgroundGroup[0].type === "tools" && mixedBackgroundGroup[0].calls.length, 1);
+assert.equal(mixedBackgroundGroup[0].type === "tools" && mixedBackgroundGroup[0].calls[0].id, "read-2");
 const time = (minute: number) => new Date(1700000000000 + minute * 60000).toISOString();
 const task = (sessionId: string, state: SubagentRun["tasks"][number]["state"], updatedAt?: string): SubagentRun["tasks"][number] => ({ sessionId, sessionLink: `pi-ark://workspace/check/session/${sessionId}`, title: `Agent ${sessionId}`, task: "Inspect files", expectedResult: "Report", references: [], state, updatedAt });
 const run = (id: string, createdAt: string, tasks: SubagentRun["tasks"]): SubagentRun => ({ version: 1, id, createdAt, tasks, parentSessionId: "parent", parentLink: "pi-ark://workspace/check/session/parent", toolCallId: id, revision: 1, model: { provider: "fixture", id: "model" }, thinkingLevel: "off", tools: [], systemPromptAppend: "" });

@@ -34,7 +34,8 @@ export function toolCallLabel(call?: ContentBlock, result?: AgentMessage, liveNe
 }
 
 function hasToolActivity(message: AgentMessage): boolean {
-  return message.role === "toolResult" || blocks(message.content).some((block) => block.type === "toolCall");
+  if (message.role === "toolResult") return message.toolName !== "question_background";
+  return blocks(message.content).some((block) => block.type === "toolCall" && block.name !== "question_background");
 }
 
 function hasAssistantOutput(message: AgentMessage): boolean {
@@ -51,7 +52,7 @@ export function buildToolCallGroups(messages: AgentMessage[], pairedResults: Rea
     const content = blocks(message.content);
     const hiddenReasoningOnly = hideReasoning && message.role === "assistant" && content.some((block) => block.type === "thinking") && content.every((block) => block.type === "thinking" || block.type === "text" && !block.text?.trim());
     if (hiddenReasoningOnly) { if (current) current.messages.push(message); else groups.push({ type: "message", message }); continue; }
-    const calls = content.filter((block) => block.type === "toolCall");
+    const calls = content.filter((block) => block.type === "toolCall" && block.name !== "question_background");
     const toolOnly = message.role === "assistant" && calls.length > 0 && !calls.some((call) => call.name === "subagent") && content.every((block) => block.type === "toolCall" || block.type === "text" && !block.text?.trim() || block.type === "thinking" && (hideReasoning || !block.thinking?.trim()));
     if (!toolOnly) { current = undefined; groups.push({ type: "message", message }); continue; }
     if (!current) { current = { type: "tools", messages: [], calls: [] }; groups.push(current); }

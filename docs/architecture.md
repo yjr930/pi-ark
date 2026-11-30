@@ -133,6 +133,7 @@ docs/               产品、架构、使用和集成文档
 | Extensions settings | `apps/web/src/components/ExtensionsSettings.tsx` | 扩展列表、加载状态、注册工具与命令、诊断、安装目录和 Refresh |
 | API client | `apps/web/src/api.ts` | HTTP request、error mapping 和 WebSocket URL |
 | Question card | `apps/web/src/components/QuestionCard.tsx` | 问题卡片、选项选择、自由输入、提交与 Unanswered |
+| Background questions | `apps/web/src/components/BackgroundQuestions.tsx` | Composer 上方的待答后台问题面板、单卡片关闭与全部关闭 |
 | Permalinks | `apps/web/src/permalinks.ts` | Browser URL 与 `pi-ark://` link 的生成和解析 |
 | Appearance | `apps/web/src/appearance.ts` | Theme、reasoning 显示、Markdown 换行与字号的浏览器存储、归一化、启动应用与变更事件 |
 | Typography | `apps/web/src/typography.ts` | 七个字号等级的定义、整体倍率范围与 `--fs-*` 变量应用 |
@@ -261,7 +262,7 @@ Server 每 15 秒向 WebSocket 发送协议 ping 和 `ping` 消息；一个心�
 
 新 Session 使用已勾选模型中的 Global default；Global default 不在当前 scope 中时，使用 scope 中的第一个模型。恢复已有 Session 时，pi SDK 优先恢复 Session JSONL 记录的当前模型，scoped models 用于后续模型选择。
 
-Composer 将 `/reload` 作为会话操作提交给 [Session HTTP API](#session)。`AgentService.reloadSessionResources()` 要求目标为主 Session，并检查进行中的工作（Agent 回合、上下文压缩、prompt 提交和队列重建）。Session 需要完成这些工作，且队列为空、所有提问已处理，才能接受刷新请求。同一个 handle 同时处理一个资源刷新请求。
+Composer 将 `/reload` 作为会话操作提交给 [Session HTTP API](#session)。`AgentService.reloadSessionResources()` 要求目标为主 Session，并检查进行中的工作（Agent 回合、上下文压缩、prompt 提交和队列重建）。Session 需要完成这些工作，且队列为空、没有待答的阻塞问题，才能接受刷新请求。后台问题在刷新后按历史消息恢复。同一个 handle 同时处理一个资源刷新请求。
 
 刷新时，AgentService 清除 Pi SDK 的扩展工厂缓存，并使用新的 `DefaultResourceLoader` 读取最新设置与资源。服务端重新计算工具允许名单（`createAgentSession()` 的 `tools` 参数）和初始活动工具（`setActiveToolsByName()`）。新的 `AgentSession` 使用原 `SessionManager`，沿用会话状态（历史记录、活动分支、所选模型和 thinking level）。若 loader 报告扩展加载错误，服务端会在替换前返回诊断并保留原 runtime。
 
@@ -299,13 +300,13 @@ Server 自动附加父 Session 最近的 user message 作为来源，并保存�
 
 父 Session 通过 `question` 与 `question_background` 向用户提问，子 Session 不注册这两个工具。参数与返回形态见 [交互式提问工具](design-question-tool.md)。
 
-`question` 的 `execute` 返回一个等待用户作答的 Promise，`AgentService` 将该 Promise 登记在 Session runtime 的 pending 集合中；用户作答或放弃后 Promise 结算，pi 将结果写成该调用的 tool result，循环继续。工具在 `signal` 中止时返回 `unanswered`，`reason` 为 `aborted`。`question_background` 只登记 pending 并返回编号，不阻塞循环。
+`question` 的 `execute` 返回一个等待用户作答的 Promise，`AgentService` 将该 Promise 登记在 Session runtime 的 pending 集合中；用户作答或放弃后 Promise 结算，pi 将结果写成该调用的 tool result，循环继续。工具在 `signal` 中止时返回 `unanswered`，`reason` 为 `aborted`。`question_background` 只登记 pending 并返回编号，不阻塞循环；多个后台问题可以同时待答。
 
-后台问题的答案与放弃通知通过 `session.sendCustomMessage()` 写入 `pi-ark.question-answer` custom message，文本包含问题原文与选项标签，`details` 保留编号、状态与答案。传递时使用 `deliverAs: followUp`：用户作答时 `triggerTurn` 为 true，空闲时开启新一轮推理；用户发送新 message 引起的放弃使用 `triggerTurn` false，消息在当前回合结束后进入上下文。
+后台问题的答案通过 `session.prompt(..., { streamingBehavior: "steer" })` 作为 user message 投递，文本以 `[问题回答] Q3` 开头并包含问题原文与选项标签。Session 空闲时立即开始新一轮推理；正在运行时作为 steering message 排队，在当前回合的工具调用结束后、下一次 LLM 调用之前生效，并排在 Follow-up 消息之前。用户关闭后台问题时，`AgentService` 从 pending 集合移除该问题并写入 `pi-ark.question-state` custom entry，不向 Agent 发送消息。该 entry 记录 `toolCallId`、`token`、`status`、`reason` 与 `answers`，不进入模型上下文。
 
-问题状态从 display projection 推导：toolCall 建立问题组，toolResult 与 custom message 结算问题组，因此重启与分支切换不需要额外存储。创建 Session 时，Server 为遗留的、没有结果的提问 toolCall 补写 `unanswered` tool result。发起新问题组前，仍在等待的后台问题组结算为 `unanswered`（`reason` 为 `superseded`）；用户发送新 message、Stop、会话删除与回滚均先结算未结算问题。
+阻塞问题的状态从 display projection 推导：toolCall 建立问题组，toolResult 结算问题组。后台问题的待答状态来自 Session runtime；重新打开 Session 时，`AgentService` 从带 `pending` toolResult 的 toolCall 恢复后台问题，跳过已有 `[问题回答] Q3` user message 或最新 `pi-ark.question-state` entry 已关闭的问题。旧版本的 `pi-ark.question-answer` custom message 继续参与问题组结算。创建 Session 时，Server 为遗留的、没有结果的提问 toolCall 补写 `unanswered` tool result。用户发送新 message、Stop 与会话回滚只结算阻塞问题；会话删除结算全部问题。
 
-HTTP routes `POST /api/workspaces/:workspaceId/sessions/:sessionId/questions/:toolCallId/answer` 与 `.../dismiss` 提供答案与放弃入口；Agent WebSocket 对应 `answer-question` 与 `dismiss-question` 命令。已结算的问题返回 409。Snapshot 携带 `questions`（当前 branch 的全部问题组及状态）与 `waitingForAnswer`，Session status 同步携带 `waitingForAnswer`。
+HTTP routes `POST /api/workspaces/:workspaceId/sessions/:sessionId/questions/:toolCallId/answer` 与 `.../dismiss` 提供答案与放弃入口；Agent WebSocket 对应 `answer-question` 与 `dismiss-question` 命令。已结算的问题返回 409。Snapshot 携带 `questions`（阻塞问题组）、`backgroundQuestions`（待答后台问题组）与 `waitingForAnswer`（仅阻塞问题），Session status 同步携带 `waitingForAnswer`。
 
 ### Tool approval
 
@@ -375,7 +376,7 @@ Snapshot 包含以下状态：
 - 当前 model 和 thinking level。
 - 可用 thinking levels。
 - Queue。
-- `questions` 与 `waitingForAnswer`。
+- `questions`、`backgroundQuestions` 与 `waitingForAnswer`。
 - Rollback 和 restore 状态。
 - Session statistics。
 

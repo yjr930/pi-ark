@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeAnswers, normalizeQuestions, QUESTION_ANSWER_TYPE, questionToken, unansweredOutcome } from "../apps/server/src/questions.ts";
+import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeAnswers, normalizeQuestions, QUESTION_ANSWER_TYPE, QUESTION_STATE_TYPE, questionToken, settledQuestionIds, unansweredOutcome } from "../apps/server/src/questions.ts";
 
 const questions = normalizeQuestions({
   questions: [
@@ -64,11 +64,27 @@ assert.equal(pendingGroups[0].mode, "background");
 assert.equal(pendingGroups[0].status, "pending");
 assert.equal(pendingGroups[0].token, "Q2");
 
+const userAnswer = { role: "user", content: [{ type: "text", text: "[问题回答] Q2 「Which style?」→ Terse" }] };
+const answeredByUser = deriveQuestionGroups([backgroundCall, backgroundPending, userAnswer]);
+assert.equal(answeredByUser[0].status, "answered");
+assert.equal(deriveQuestionGroups([backgroundCall, backgroundPending, { role: "user", content: "Is [问题回答] Q2 still open?" }])[0].status, "pending");
 const answerMessage = { role: "custom", customType: QUESTION_ANSWER_TYPE, content: [{ type: "text", text: "[问题回答] Q2 「Which style?」→ Terse" }], details: { token: "Q2", status: "answered", answers: [{ index: 0, selected: ["Terse"], custom: "" }] } };
 const answeredGroups = deriveQuestionGroups([backgroundCall, backgroundPending, answerMessage]);
 assert.equal(answeredGroups[0].status, "answered");
 assert.deepEqual(answeredGroups[0].answers, [{ index: 0, selected: ["Terse"], custom: "" }]);
 assert.equal(deriveQuestionGroups([backgroundCall, backgroundPending, { ...answerMessage, details: { token: "Q9", status: "answered" } }])[0].status, "pending");
+assert.deepEqual([...settledQuestionIds([
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { toolCallId: "call-2" } },
+  { type: "custom", customType: "pi-ark.other", data: { toolCallId: "call-3" } },
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { token: "Q4" } },
+  { type: "message" },
+])], ["call-2"]);
+assert.deepEqual([...settledQuestionIds([
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { toolCallId: "call-2", status: "answered" } },
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { toolCallId: "call-2", status: "pending" } },
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { toolCallId: "call-3", status: "pending" } },
+  { type: "custom", customType: QUESTION_STATE_TYPE, data: { toolCallId: "call-3", status: "unanswered" } },
+])], ["call-3"]);
 assert.equal(deriveQuestionGroups([{ role: "assistant", content: [{ type: "toolCall", id: "call-3", name: "bash", arguments: {} }] }]).length, 0);
 
 console.log("Question normalization, answer parsing, derivation, and outcome text checks passed.");

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, MessageCircleQuestion } from "lucide-react";
+import { Check, MessageCircleQuestion, X } from "lucide-react";
 import type { QuestionAnswer, QuestionGroupState } from "../types";
 
 const reasonLabels: Record<string, string> = {
@@ -16,7 +16,7 @@ interface Draft {
   custom: string;
 }
 
-export function QuestionCard({ group, busy, onSubmit, onDismiss }: { group: QuestionGroupState; busy: boolean; onSubmit: (answers: QuestionAnswer[]) => void; onDismiss: () => void }) {
+export function QuestionCard({ group, busy, submitLabel = "Submit answers", dismissLabel = "Unanswered", onSubmit, onDismiss, onClose }: { group: QuestionGroupState; busy: boolean; submitLabel?: string; dismissLabel?: string; onSubmit: (answers: QuestionAnswer[]) => void; onDismiss: () => void; onClose?: () => void }) {
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const pending = group.status === "pending";
   const draftFor = (index: number): Draft => drafts[index] || { selected: [], custom: "" };
@@ -35,6 +35,7 @@ export function QuestionCard({ group, busy, onSubmit, onDismiss }: { group: Ques
       <span className="question-card-icon"><MessageCircleQuestion size={15} /></span>
       <div className="question-card-title"><strong>{group.token ? `${group.token} · Question` : "Question"}</strong><span>{group.mode === "background" ? "Answer when you have time" : "Answer to continue"}</span></div>
       <span className={`question-card-state ${group.status}`}>{stateLabel}</span>
+      {pending && onClose && <button type="button" className="question-card-close" title="Close question" aria-label="Close question" disabled={busy} onClick={onClose}><X size={13} /></button>}
     </header>
     {pending ? <div className="question-body">{group.questions.map((question, index) => {
       const draft = draftFor(index);
@@ -50,7 +51,7 @@ export function QuestionCard({ group, busy, onSubmit, onDismiss }: { group: Ques
             </button>;
           })}
         </div>
-        {question.allowCustom && <label className="question-custom"><input value={draft.custom} placeholder="Add your own answer" disabled={busy} onChange={(event) => update(index, { custom: event.target.value })} /></label>}
+        {question.allowCustom && <label className="question-custom"><input value={draft.custom} placeholder="Add your own answer" disabled={busy} onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return; event.preventDefault(); if (!busy && canSubmit) onSubmit(answers); }} onChange={(event) => update(index, { custom: event.target.value })} /></label>}
       </section>;
     })}</div> : <div className="question-body settled">{group.questions.map((question, index) => {
       const answer = group.answers.find((item) => item.index === index);
@@ -65,8 +66,8 @@ export function QuestionCard({ group, busy, onSubmit, onDismiss }: { group: Ques
     {pending && <div className="question-actions">
       <span className={`question-progress ${answeredCount === group.questions.length ? "complete" : ""}`} aria-live="polite">{answeredCount} of {group.questions.length} answered</span>
       <div className="question-buttons">
-        <button type="button" className="secondary-button" disabled={busy} onClick={onDismiss}>Unanswered</button>
-        <button type="button" className="primary-button" disabled={busy || !canSubmit} onClick={() => onSubmit(answers)}>{busy ? "Sending" : "Submit answers"}</button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={onDismiss}>{dismissLabel}</button>
+        <button type="button" className="primary-button" disabled={busy || !canSubmit} onClick={() => onSubmit(answers)}>{busy ? "Sending" : submitLabel}</button>
       </div>
     </div>}
   </article>;

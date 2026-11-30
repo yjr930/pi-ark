@@ -2,6 +2,7 @@ export const QUESTION = "question";
 export const QUESTION_BACKGROUND = "question_background";
 export const QUESTION_TOOLS = [QUESTION, QUESTION_BACKGROUND] as const;
 export const QUESTION_ANSWER_TYPE = "pi-ark.question-answer";
+export const QUESTION_STATE_TYPE = "pi-ark.question-state";
 
 export type QuestionMode = "blocking" | "background";
 export type QuestionStatus = "pending" | "answered" | "unanswered";
@@ -209,10 +210,40 @@ export function deriveQuestionGroups(messages: QuestionMessageLike[]): QuestionG
       if (typeof details.reason === "string") group.reason = details.reason as QuestionReason;
       group.answers = normalizeAnswers(group.questions, details.answers);
     }
+    if (message.role === "user") {
+      const token = /^\[问题回答\]\s*(Q\d+)\b/.exec(messageText(message))?.[1];
+      const group = token ? byToken.get(token) : undefined;
+      if (group?.status === "pending") group.status = "answered";
+    }
   }
   return groups;
 }
 
+function messageText(message: QuestionMessageLike): string {
+  if (typeof message.content === "string") return message.content;
+  if (!Array.isArray(message.content)) return "";
+  return message.content.flatMap((block) => isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n");
+}
+
 export function pendingQuestionGroups(groups: QuestionGroupState[]): QuestionGroupState[] {
   return groups.filter((group) => group.status === "pending");
+}
+
+interface QuestionEntryLike {
+  type?: string;
+  customType?: string;
+  data?: unknown;
+}
+
+/** Background questions closed by the user are recorded as custom entries outside the model context. */
+export function settledQuestionIds(entries: QuestionEntryLike[]): Set<string> {
+  const states = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.type !== "custom" || entry.customType !== QUESTION_STATE_TYPE || !isRecord(entry.data)) continue;
+    if (typeof entry.data.toolCallId !== "string") continue;
+    states.set(entry.data.toolCallId, typeof entry.data.status === "string" ? entry.data.status : "answered");
+  }
+  const settled = new Set<string>();
+  for (const [toolCallId, status] of states) if (status !== "pending") settled.add(toolCallId);
+  return settled;
 }

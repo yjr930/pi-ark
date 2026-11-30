@@ -20,7 +20,7 @@ import { createDeleteApprovalExtension, type DeleteApprovalInput } from "./agent
 import { formatApprovalDenialReason, type ToolApprovalDecision, type ToolApprovalRequest } from "./tool-approvals.js";
 import { createMemoryExtension, createMemoryTools, MEMORY_TOOLS } from "./agent-tools/memory.js";
 import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js";
-import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_ANSWER_TYPE, QUESTION_TOOLS, questionToken, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
+import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_STATE_TYPE, QUESTION_TOOLS, questionToken, settledQuestionIds, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
 import { SubagentService, SUBAGENT_ROLE_PROMPT, type SubagentConfiguration } from "./subagents.js";
 import { type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
@@ -206,7 +206,7 @@ export class AgentService {
     return [...this.handles.entries()].filter(([key]) => key.startsWith(prefix)).map(([, handle]) => ({
       id: handle.session.sessionId,
       state: handle.runtimeState,
-      waitingForAnswer: handle.pendingQuestions.size > 0,
+      waitingForAnswer: this.hasBlockingQuestion(handle),
       waitingForApproval: handle.pendingApprovals.size > 0,
       runtimeId: handle.runtimeId,
       statusRevision: handle.statusRevision,
@@ -279,8 +279,8 @@ export class AgentService {
   }
 
   private async rollback(handle: AgentHandle, requestedEntryId?: string): Promise<RollbackMarkerData & { id: string }> {
-    if (handle.pendingQuestions.size > 0) {
-      await this.settleQuestions(handle, "rollback");
+    if (this.hasBlockingQuestion(handle)) {
+      await this.settleQuestions(handle, "rollback", (pending) => pending.mode === "blocking");
       if (!handle.session.isIdle) await handle.session.abort();
       await handle.session.waitForIdle();
     }
@@ -304,6 +304,7 @@ export class AgentService {
     manager.appendCustomEntry("pi-ark.rollback", { targetId: latestAssistantId, restoreEntryId, draft: userMessageText(latestUserEntry.message) } satisfies RollbackMarkerData);
     handle.session.refreshContext();
     handle.displayMessages = undefined;
+    this.restoreBackgroundQuestions(handle);
     const rollback = this.rollbackState(handle)!;
     this.sendSnapshot(handle, undefined, undefined, { full: true });
     return rollback;
@@ -321,6 +322,7 @@ export class AgentService {
       handle.session.sessionManager.appendCustomEntry("pi-ark.rollback-restored", { rollbackId: rollback.id });
       handle.session.refreshContext();
       handle.displayMessages = undefined;
+      this.restoreBackgroundQuestions(handle);
       this.sendSnapshot(handle, undefined, undefined, { full: true });
     });
   }
@@ -448,7 +450,7 @@ export class AgentService {
 
   private async submitPrompt(handle: AgentHandle, text: string, attachments: IncomingAttachment[]): Promise<void> {
     if (handle.session.sessionManager.getEntries().length >= MAX_SESSION_MESSAGES) throw Object.assign(new Error(`Session message limit is ${MAX_SESSION_MESSAGES}`), { statusCode: 409 });
-    await this.settleQuestions(handle, "user_prompt");
+    await this.settleQuestions(handle, "user_prompt", (pending) => pending.mode === "blocking");
     const saved = attachments.length ? await saveAttachments(handle.workspace, handle.session.sessionId, attachments) : [];
     const attachmentNote = saved.length ? `\n\nAttached files:\n${saved.map((attachment) => `- ${attachment.name}: ${attachment.path}`).join("\n")}` : "";
     const promptText = `${text.trim() || (saved.length ? "Review the attached files." : "")}${attachmentNote}`;
@@ -491,7 +493,11 @@ export class AgentService {
     this.assertInteractive(workspace, sessionId);
     const pending = handle.pendingQuestions.get(toolCallId);
     if (!pending) throw Object.assign(new Error("This question is no longer open"), { statusCode: 409 });
-    await this.withRuntimeOperation(handle, () => this.closeQuestion(handle, pending, answeredOutcome(pending.questions, answers), true));
+    const outcome = answeredOutcome(pending.questions, answers);
+    await this.withRuntimeOperation(handle, async () => {
+      if (pending.mode === "blocking") { this.finishQuestion(handle, pending, outcome); return; }
+      await this.sendBackgroundAnswer(handle, pending, outcome);
+    });
   }
 
   async dismissQuestion(workspace: WorkspaceDefinition, sessionId: string, toolCallId: string): Promise<void> {
@@ -499,20 +505,53 @@ export class AgentService {
     this.assertInteractive(workspace, sessionId);
     const pending = handle.pendingQuestions.get(toolCallId);
     if (!pending) throw Object.assign(new Error("This question is no longer open"), { statusCode: 409 });
-    await this.withRuntimeOperation(handle, () => this.closeQuestion(handle, pending, unansweredOutcome("dismissed"), true));
+    await this.withRuntimeOperation(handle, async () => {
+      if (pending.mode === "blocking") { this.finishQuestion(handle, pending, unansweredOutcome("dismissed")); return; }
+      this.closeBackgroundQuestion(handle, pending, unansweredOutcome("dismissed"));
+    });
   }
 
-  private async closeQuestion(handle: AgentHandle, pending: PendingQuestion, outcome: QuestionOutcome, triggerTurn: boolean): Promise<void> {
-    if (pending.mode === "blocking") { this.finishQuestion(handle, pending, outcome); return; }
+  /** A background answer becomes a user message: it steers a running turn and starts a turn when idle. */
+  private async sendBackgroundAnswer(handle: AgentHandle, pending: PendingQuestion, outcome: QuestionOutcome): Promise<void> {
+    const streaming = handle.session.isStreaming;
+    const sending = handle.session.prompt(formatOutcomeMessage(pending.token, pending.questions, outcome), { streamingBehavior: "steer" });
+    this.closeBackgroundQuestion(handle, pending, outcome);
+    if (!streaming) {
+      void sending.catch((error: unknown) => this.reopenBackgroundQuestion(handle, pending, error));
+      return;
+    }
+    try { await sending; }
+    catch (error) {
+      this.reopenBackgroundQuestion(handle, pending, error);
+      throw error;
+    }
+  }
+
+  private closeBackgroundQuestion(handle: AgentHandle, pending: PendingQuestion, outcome: QuestionOutcome): void {
+    if (handle.pendingQuestions.get(pending.toolCallId) !== pending) return;
     handle.pendingQuestions.delete(pending.toolCallId);
-    pending.cleanup?.();
-    await this.sendQuestionOutcomeMessage(handle, pending, outcome, triggerTurn);
+    if (outcome.status === "unanswered") this.recordQuestionSettlement(handle, pending, outcome);
+    this.scheduleSnapshot(handle);
+  }
+
+  /** Put a question back in the composer panel when its answer could not be delivered. */
+  private reopenBackgroundQuestion(handle: AgentHandle, pending: PendingQuestion, error: unknown): void {
+    handle.session.sessionManager.appendCustomEntry(QUESTION_STATE_TYPE, { toolCallId: pending.toolCallId, ...(pending.token ? { token: pending.token } : {}), status: "pending" });
+    if (!handle.closing && !handle.pendingQuestions.has(pending.toolCallId)) handle.pendingQuestions.set(pending.toolCallId, pending);
+    this.setRuntimeStatus(handle, "error", error instanceof Error ? error.message : "Agent prompt failed");
+    handle.updateRevision += 1;
+    this.scheduleSnapshot(handle);
+  }
+
+  /** Custom entries keep closed questions closed across restarts without entering the model context. */
+  private recordQuestionSettlement(handle: AgentHandle, pending: PendingQuestion, outcome: QuestionOutcome): void {
+    if (pending.mode !== "background") return;
+    handle.session.sessionManager.appendCustomEntry(QUESTION_STATE_TYPE, { toolCallId: pending.toolCallId, ...(pending.token ? { token: pending.token } : {}), status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}), answers: outcome.answers });
   }
 
   private async askQuestion(handle: AgentHandle, toolCallId: string, questions: QuestionItem[], signal?: AbortSignal): Promise<QuestionOutcome> {
     const normalized = normalizeQuestions({ questions });
     if (normalized.length === 0) throw new Error("A question group needs at least one question with options");
-    await this.settleQuestions(handle, "superseded", (pending) => pending.mode === "background");
     return await new Promise<QuestionOutcome>((resolve) => {
       const pending: PendingQuestion = { toolCallId, mode: "blocking", questions: normalized, resolve };
       handle.pendingQuestions.set(toolCallId, pending);
@@ -527,8 +566,12 @@ export class AgentService {
   private async askBackgroundQuestion(handle: AgentHandle, toolCallId: string, questions: QuestionItem[]): Promise<{ token: string }> {
     const normalized = normalizeQuestions({ questions });
     if (normalized.length === 0) throw new Error("A question group needs at least one question with options");
-    await this.settleQuestions(handle, "superseded", (pending) => pending.mode === "background");
-    const token = questionToken(this.questionGroups(handle).length);
+    const used = new Set<string>();
+    for (const group of this.questionGroups(handle)) if (group.token) used.add(group.token);
+    for (const pending of handle.pendingQuestions.values()) if (pending.token) used.add(pending.token);
+    let index = 1;
+    while (used.has(questionToken(index))) index += 1;
+    const token = questionToken(index);
     handle.pendingQuestions.set(toolCallId, { toolCallId, mode: "background", token, questions: normalized });
     return { token };
   }
@@ -543,13 +586,11 @@ export class AgentService {
   private async settleQuestions(handle: AgentHandle, reason: QuestionReason, filter: (pending: PendingQuestion) => boolean = () => true): Promise<void> {
     for (const pending of [...handle.pendingQuestions.values()]) {
       if (!filter(pending)) continue;
-      await this.closeQuestion(handle, pending, unansweredOutcome(reason), false);
+      if (pending.mode === "blocking") { this.finishQuestion(handle, pending, unansweredOutcome(reason)); continue; }
+      handle.pendingQuestions.delete(pending.toolCallId);
+      this.recordQuestionSettlement(handle, pending, unansweredOutcome(reason));
     }
-  }
-
-  private async sendQuestionOutcomeMessage(handle: AgentHandle, pending: PendingQuestion, outcome: QuestionOutcome, triggerTurn: boolean): Promise<void> {
-    const details = { token: pending.token, status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}), answers: outcome.answers };
-    await handle.session.sendCustomMessage({ customType: QUESTION_ANSWER_TYPE, content: [{ type: "text", text: formatOutcomeMessage(pending.token, pending.questions, outcome) }], display: true, details }, { triggerTurn, deliverAs: "followUp" });
+    this.scheduleSnapshot(handle);
   }
 
   async decideApproval(workspace: WorkspaceDefinition, sessionId: string, approvalId: string, approved: boolean): Promise<void> {
@@ -608,6 +649,34 @@ export class AgentService {
     return deriveQuestionGroups(this.snapshotMessages(handle));
   }
 
+  private hasBlockingQuestion(handle: AgentHandle): boolean {
+    return [...handle.pendingQuestions.values()].some((pending) => pending.mode === "blocking");
+  }
+
+  private backgroundQuestions(handle: AgentHandle): QuestionGroupState[] {
+    return [...handle.pendingQuestions.values()].filter((pending) => pending.mode === "background").map((pending) => ({
+      toolCallId: pending.toolCallId,
+      mode: "background" as const,
+      ...(pending.token ? { token: pending.token } : {}),
+      questions: pending.questions,
+      status: "pending" as const,
+      answers: [],
+    }));
+  }
+
+  /** Rebuild open background questions from stored messages and user settlements. */
+  private restoreBackgroundQuestions(handle: AgentHandle): void {
+    const settled = settledQuestionIds(handle.session.sessionManager.getBranch());
+    const restored = new Map<string, PendingQuestion>();
+    for (const group of deriveQuestionGroups(buildSessionDisplayMessages(handle.session.sessionManager))) {
+      if (group.mode !== "background" || group.status !== "pending" || !group.token || settled.has(group.toolCallId)) continue;
+      const existing = handle.pendingQuestions.get(group.toolCallId);
+      restored.set(group.toolCallId, existing ?? { toolCallId: group.toolCallId, mode: "background", token: group.token, questions: group.questions });
+    }
+    for (const [toolCallId, pending] of handle.pendingQuestions) if (pending.mode === "background" && !restored.has(toolCallId)) handle.pendingQuestions.delete(toolCallId);
+    for (const [toolCallId, pending] of restored) handle.pendingQuestions.set(toolCallId, pending);
+  }
+
   private healDanglingQuestions(manager: SessionManager): void {
     const calls = new Map<string, string>();
     const results = new Set<string>();
@@ -637,7 +706,7 @@ export class AgentService {
       const handle = await this.getOrOpen(workspace, sessionId);
       await this.withRuntimeOperation(handle, async () => {
         handle.session.clearQueue();
-        await this.settleQuestions(handle, "aborted");
+        await this.settleQuestions(handle, "aborted", (pending) => pending.mode === "blocking");
         this.settleApprovals(handle, "aborted");
         await Promise.all([stopping, handle.session.isIdle ? Promise.resolve() : handle.session.abort()]);
       });
@@ -671,7 +740,7 @@ export class AgentService {
   private canReloadResources(handle: AgentHandle): boolean {
     return !handle.closing && !handle.resourceReload && handle.activeOperations === 0 && !handle.rebuildingQueue
       && handle.runtimeState !== "running" && handle.session.isIdle && !handle.session.isBashRunning
-      && handle.session.pendingMessageCount === 0 && handle.queue.length === 0 && handle.pendingQuestions.size === 0 && handle.pendingApprovals.size === 0
+      && handle.session.pendingMessageCount === 0 && handle.queue.length === 0 && !this.hasBlockingQuestion(handle) && handle.pendingApprovals.size === 0
       && !this.subagents.managesSession(handle.workspace, handle.session.sessionId);
   }
 
@@ -706,6 +775,7 @@ export class AgentService {
       if (replacement.modelFallbackMessage) this.broadcast(handle, { type: "notice", message: replacement.modelFallbackMessage });
     } finally {
       handle.displayMessages = undefined;
+      this.restoreBackgroundQuestions(handle);
       this.sendSnapshot(handle, undefined, undefined, { full: true });
     }
   }
@@ -847,6 +917,7 @@ export class AgentService {
     };
     handle.unsubscribe = session.subscribe((event) => this.onEvent(handle, event));
     this.handles.set(this.key(workspace, session.sessionId), handle);
+    this.restoreBackgroundQuestions(handle);
     if (modelFallbackMessage) this.broadcast(handle, { type: "notice", message: modelFallbackMessage });
     return handle;
   }
@@ -1014,9 +1085,10 @@ export class AgentService {
         thinkingLevel: handle.session.thinkingLevel,
         availableThinkingLevels: handle.session.getAvailableThinkingLevels(),
         queue: handle.queue.map(({ id, mode, text }) => ({ id, mode, text })),
-        questions: deriveQuestionGroups(messages),
+        questions: deriveQuestionGroups(messages).filter((group) => group.mode === "blocking"),
+        backgroundQuestions: client.leafEntryId ? [] : this.backgroundQuestions(handle),
         approvals: client.leafEntryId ? [] : [...handle.pendingApprovals.values()].map((pending) => pending.request),
-        waitingForAnswer: client.leafEntryId ? false : handle.pendingQuestions.size > 0,
+        waitingForAnswer: client.leafEntryId ? false : this.hasBlockingQuestion(handle),
         waitingForApproval: client.leafEntryId ? false : handle.pendingApprovals.size > 0,
         queueRevision: handle.queueRevision,
         rollbackEntryId: client.leafEntryId || this.subagents.store.state(handle.workspace, handle.session.sessionId).managed ? undefined : this.rollbackEntryId(handle),

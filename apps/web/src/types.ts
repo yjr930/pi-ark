@@ -207,6 +207,7 @@ export interface AgentSnapshot {
   queue: QueuedMessage[];
   queueRevision: number;
   questions?: import("../../server/src/questions").QuestionGroupState[];
+  backgroundQuestions?: import("../../server/src/questions").QuestionGroupState[];
   approvals?: import("../../server/src/tool-approvals").ToolApprovalRequest[];
   waitingForAnswer?: boolean;
   waitingForApproval?: boolean;
