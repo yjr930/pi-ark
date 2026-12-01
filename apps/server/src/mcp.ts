@@ -108,6 +108,20 @@ function isLegacyExaEntry(entry: Record<string, unknown>): boolean {
     && entry.description.startsWith("Web search and page content fetching (Exa)");
 }
 
+const EXA_PROXY_ARGS_PATTERN = /apps[\\/]server[\\/]dist[\\/]agent-tools[\\/]exa-proxy\.js$/;
+
+// The installed path carries the release version, so a new version has to repoint an entry written by the previous one.
+function repointExaProxy(entry: Record<string, unknown>): boolean {
+  if (typeof entry.command !== "string") return false;
+  const args = entry.args;
+  if (!Array.isArray(args) || args.length !== 1 || typeof args[0] !== "string") return false;
+  if (!EXA_PROXY_ARGS_PATTERN.test(args[0])) return false;
+  const expected = fileURLToPath(new URL(`./${EXA_PROXY_MODULE}`, import.meta.url));
+  if (args[0] === expected) return false;
+  entry.args = [expected];
+  return true;
+}
+
 function upgradeExaEntry(entry: Record<string, unknown>): Record<string, unknown> {
   const next = exaProxyEntry();
   if (typeof entry.enabled === "boolean") next.enabled = entry.enabled;
@@ -339,6 +353,8 @@ export class McpService {
           changed = true;
         } else if (typeof currentExa === "object" && currentExa !== null && !Array.isArray(currentExa) && isLegacyExaEntry(currentExa as Record<string, unknown>)) {
           servers[EXA_SERVER] = upgradeExaEntry(currentExa as Record<string, unknown>);
+          changed = true;
+        } else if (typeof currentExa === "object" && currentExa !== null && !Array.isArray(currentExa) && repointExaProxy(currentExa as Record<string, unknown>)) {
           changed = true;
         }
         if (changed) await atomicWriteJson(path, config);

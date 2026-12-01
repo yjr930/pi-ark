@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const temporaryRoot = join(process.cwd(), ".tmp");
 await mkdir(temporaryRoot, { recursive: true });
@@ -98,6 +99,15 @@ try {
   assert.equal(typeof upgradedExa.command, "string");
   assert.equal(upgradedExa.enabled, false, "the upgrade must keep the enabled switch");
   assert.match(String(upgradedExa.description), /429/);
+
+  const staleExa = JSON.parse(JSON.stringify(upgradedConfig)) as { mcpServers: Record<string, Record<string, unknown>> };
+  staleExa.mcpServers.exa.args = [join(directory, "releases/0.0.1/apps/server/dist/agent-tools/exa-proxy.js")];
+  await (await import("node:fs/promises")).writeFile(configPath, JSON.stringify(staleExa));
+  const repointed = new McpService();
+  await repointed.ensureConfig();
+  const repointedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  const expectedProxy = fileURLToPath(new URL("../apps/server/src/agent-tools/exa-proxy.js", import.meta.url));
+  assert.deepEqual(repointedConfig.mcpServers.exa.args, [expectedProxy], "a proxy path from an older release must point at the running install");
 
   const trust = JSON.parse(await readFile(join(agentDir, "trust.json"), "utf8")) as Record<string, boolean>;
   const trustedPath = resolve(workspace.path);
