@@ -605,7 +605,7 @@ Conversation 区域包含两个开关。Hide reasoning 控制所有 Workspace �
 4. 在 Models shown in Pi-Ark 中选择需要出现在模型菜单中的模型。模型 checkbox 的填色状态表示启用，空白状态表示关闭。列表按 Provider 分组，标题行的 Provider 筛选器只列出已连接的 Provider，不提供全部选项，并默认选中当前管理的 Provider；搜索框在所选 Provider 内匹配模型。
 5. 点击模型行右侧的星标，将已勾选模型指定为新 Session 的 default。选择尚未勾选的模型作为 default 时，Pi-Ark 会同时勾选该模型。
 6. 选择 default model 支持的 Default thinking level。
-7. 在 Prompt cache retention 选择 short 或 long。short 使用 Provider 的默认缓存寿命，long 请求延长的缓存寿命（Anthropic 为 1 小时，OpenAI 为 24 小时）。
+7. 在 Prompt cache retention 卡片选择 Default retention 的 short 或 long。short 使用 Provider 的默认缓存寿命，long 请求延长的缓存寿命（Anthropic 为 1 小时，OpenAI 为 24 小时）。
 
 #### 自定义 Provider 与中转站
 

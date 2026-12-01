@@ -302,7 +302,7 @@ Keep line breaks（按原文换行）默认开启，会话和 Markdown 文件中
 
 Settings 在首次访问后保留在当前页面的内存中。页面切换保留已加载的数据、所选类别、各类别的滚动位置和草稿（提示词与 Terminal shell 设置）。模型数据独立加载；effective prompt preview 在展开时加载；Skills、MCP 与 Extensions 数据在首次进入对应类别时加载；Terminal shell 设置在首次进入 Terminal 类别时加载；release 信息在首次进入 Maintenance 时加载。Refresh settings 主动重新读取当前类别需要的数据；在 Terminal 类别中刷新时，页面更新 Server 配置与 profiles，同时保留尚未保存的草稿和刷新期间的新编辑内容。离开 Settings 时，页面清空尚未提交的 API key，并暂停 subscription 登录的轮询。
 
-模型 checkbox 使用填色表示启用，使用空白状态表示关闭。切换非默认模型的启用状态时，页面保留当前的 default model 和 Default thinking level。关闭 default model 时，页面选择模型列表中第一个仍启用的模型作为新 default，并将 thinking level 调整为新 default 支持的等级。最后一个启用的模型保持启用，并显示 Select at least one model 提示。Prompt cache retention 选择 short 或 long 后立即保存，作为没有 Session 覆盖时的默认值；已有 Session 在 Session information 中单独设置的值不被覆盖。
+模型 checkbox 使用填色表示启用，使用空白状态表示关闭。切换非默认模型的启用状态时，页面保留当前的 default model 和 Default thinking level。关闭 default model 时，页面选择模型列表中第一个仍启用的模型作为新 default，并将 thinking level 调整为新 default 支持的等级。最后一个启用的模型保持启用，并显示 Select at least one model 提示。Models & providers 下方的 Prompt cache retention 卡片提供 Default retention 选择，选中 short 或 long 后立即保存，作为没有 Session 覆盖时的默认值；已有 Session 在 Session information 中单独设置的值不被覆盖。
 
 Models shown in Pi-Ark 标题行在标题说明右侧依次提供 Provider 筛选器、Refresh models 按钮与搜索框。Provider 筛选器列出全部已连接的 Provider，包括尚未加载模型的实例，不提供全部选项；初次进入时选中当前管理的 Provider，该 Provider 没有模型时选中 default model 所在的 Provider，其次列表中的第一个 Provider。列表只显示所选 Provider 的模型，搜索框在所选 Provider 内匹配模型名称与标识。所选 Provider 没有加载到模型时，列表提示点击 Refresh models 获取模型。点击 Refresh models 后按钮显示 Refreshing，模型 checkbox 与星标暂时不可操作；刷新完成后列表原地更新，提示显示新增模型数量，没有新增时显示 No new models。刷新不重启服务，当前 Session 的模型保持不变。部分 Provider 目录请求失败时，列表保留刷新前的内容，并提示失败的 Provider 名称。
 
