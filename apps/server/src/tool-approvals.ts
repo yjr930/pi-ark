@@ -27,7 +27,7 @@ export interface DeleteCommandApprovalSettings {
   deleteCommands: DeleteCommandApprovalMode;
   deleteCommandsDenyMessage: string;
 }
-export const DEFAULT_DELETE_COMMAND_DENY_MESSAGE = "用户不允许 Agent 删除文件，该命令没有执行。";
+export const DEFAULT_DELETE_COMMAND_DENY_MESSAGE = "不允许直接使用删除指令或删除代码。按工作区规范移动到指定的回收目录（如果没有规范那么建一个.recycle_bin目录使用）来替代删除指令。本次将拒绝删除指令/代码，但是接下来你要按规范执行回收来替代刚才的删除计划，不得直接跳过或放弃。";
 export const MAX_DELETE_COMMAND_DENY_MESSAGE_LENGTH = 2000;
 
 /** Accept the current mode strings and the legacy boolean switch. */

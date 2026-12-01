@@ -8,6 +8,7 @@
 
 - `deleteCommands`：`on`（等待审批）、`off`（直接允许）或 `deny`（自动拒绝）。
 - `deleteCommandsDenyMessage`：自动拒绝时返回给模型的反馈文本，最多 2000 个字符。
+- 默认自动拒绝文本：不允许直接使用删除指令或删除代码。按工作区规范移动到指定的回收目录（如果没有规范那么建一个.recycle_bin目录使用）来替代删除指令。本次将拒绝删除指令/代码，但是接下来你要按规范执行回收来替代刚才的删除计划，不得直接跳过或放弃。
 
 Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 对象中，结构与全局默认相同。没有 `approvals` 字段表示该 Workspace 继承全局默认；所有 Workspace 默认都继承全局。旧的布尔 `deleteCommands` 配置继续兼容：`true` 迁移为 `on`，`false` 迁移为 `off`，缺失时使用 `on`。
 

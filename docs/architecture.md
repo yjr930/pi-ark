@@ -631,7 +631,7 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
       "disabledWorkspace": {}
     },
     "memory": { "enabled": false, "autoIndex": false, "proactive": false, "reviewEntries": true },
-    "approvals": { "deleteCommands": "on", "deleteCommandsDenyMessage": "用户不允许 Agent 删除文件，该命令没有执行。" },
+    "approvals": { "deleteCommands": "on", "deleteCommandsDenyMessage": "不允许直接使用删除指令或删除代码。按工作区规范移动到指定的回收目录（如果没有规范那么建一个.recycle_bin目录使用）来替代删除指令。本次将拒绝删除指令/代码，但是接下来你要按规范执行回收来替代刚才的删除计划，不得直接跳过或放弃。" },
     "cacheRetention": "short"
   }
 }
