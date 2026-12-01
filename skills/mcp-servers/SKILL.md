@@ -48,6 +48,14 @@ $PI_ARK_CLI_NAME mcp add <name> --env KEY=VALUE -- npx -y <package>
 3. 用户在网页的 Terminal 或自己的 SSH 会话里完成，密钥内容不进入对话。
 4. 用户新开一个 Session 后生效。
 
+## exa 的限流
+
+`exa` 默认使用 Exa 免费的 keyless 额度，大约每秒 3 个请求，搜索与抓取共享这份额度。内置代理把并发调用排成队列并在 429 时退避重试，所以在一次脚本里并发 8 个 exa 调用是安全的；抓取多个页面时把 URL 放进 `web_fetch_exa` 的 `urls` 数组，用一次调用完成。
+
+调用结果里出现 429 说明账号额度被限流，属于临时状态，等待几秒后重试同一个调用。把限流当成 Exa 不可用、转而放弃检索是错误处理。
+
+账号额度更高时，把 Exa API key 写入 `$PI_ARK_AGENT_DIR/secrets/exa`，代理下次连接时改用账号额度，默认档位 `auto` 从每秒 10 个请求起步。已知具体档位时在 `mcp.json` 的 `exa` 条目里加 `env`，`EXA_PLAN` 取 `free`、`starter`、`developer`、`growth` 或 `auto`。
+
 ## 验证
 
 ```bash

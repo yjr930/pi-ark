@@ -26,7 +26,7 @@
 - 系统自带一批 skill，与用户 skill 分开存放、分开展示、分别控制启用。
 - 用户在 Global 与 Workspace 两个作用域管理自己的 skill。
 - 浏览器能力通过 MCP server 提供，内置一份 `playwright` server 配置，由用户控制启用。
-- 网页检索与页面抓取通过内置的 `exa` 远程 server 提供，默认启用，不需要密钥。
+- 网页检索与页面抓取通过内置的 `exa` server 提供，默认启用，不需要密钥；该 server 是 Pi-Ark 自带的本地排队代理，转发到 Exa 的托管 MCP 并处理限流。
 - 系统自带 skill 与 MCP server 的启用状态可在 Settings 页面修改，修改后对空闲 Session 生效，新建 Session 使用最新状态。
 - 通用 MCP server 通过 `pi-ark mcp` 命令与 `mcp.json` 管理，Settings 页面只展示列表与启用开关。
 - 用户可以通过文件系统安装 pi extension，扩展注册的工具在新建 Session 中可用，Settings 页面能查看加载状态与诊断。
@@ -238,10 +238,11 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 {
   "mcpServers": {
     "exa": {
-      "url": "https://mcp.exa.ai/mcp",
+      "command": "<服务进程使用的 node>",
+      "args": ["<安装目录>/apps/server/dist/agent-tools/exa-proxy.js"],
       "enabled": true,
       "exposure": "codemode",
-      "description": "Web search and page content fetching (Exa). Use for current technical docs, papers and news. web_search_exa requires query and objective: objective names the documents that should rank first and the facts to extract. web_fetch_exa takes urls."
+      "description": "Web search and page content fetching (Exa). ... A result that mentions 429 means Exa is throttling the account, which is temporary: wait a few seconds and retry the same call instead of switching to another tool."
     },
     "playwright": {
       "command": "npx",
@@ -256,8 +257,17 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 
 - 首次启动且 `mcp.json` 不存在时写入上面的内容；已有的 `mcp.json` 保留原内容，缺少 `exa` 条目时补上该条目。
 - `playwright` 固定版本 `0.0.85`，默认 `enabled: false`，用户首次启用时进入浏览器运行时检查。
-- `exa` 是远程 streamable HTTP server，默认 `enabled: true`，不需要密钥与运行时。
+- `exa` 是 Pi-Ark 自带的本地 stdio server，默认 `enabled: true`，不需要密钥与额外运行时；`command` 取 `PI_ARK_NODE_PATH`，没有该变量时取服务进程的可执行文件。
+- 早期版本写入的 `exa` 条目是直连 `https://mcp.exa.ai/mcp` 的远程形式。`ensureConfig()` 遇到这种条目（`url` 指向 `mcp.exa.ai` 且 `description` 仍是出厂文本）时把它换成排队代理，保留 `enabled`、`exposure`、`toolExposure`、`timeout` 与 `env`；其他自定义条目保持原样。
 - `exposure` 默认 `codemode`，模型通过脚本调用工具，工具声明不常驻请求。
+
+#### exa 的限流与排队
+
+Exa 按账号限制每秒请求数：无密钥的免费连接约每秒 3 个请求，且搜索与抓取共享这份额度；付费档位为 Starter 每秒 10 个、Developer 每秒 25 个、Growth 每秒 50 个，抓取端点在三档都是每秒 100 个。超过额度时上游返回 429，重试几秒后即可恢复。
+
+`exa-proxy.ts` 是这份限制的承载位置。它维护先进先出的等待队列，用令牌间隔控制发出速率，同一时刻的在途请求数由档位决定；遇到 429 时按 1 秒、2 秒、4 秒退避重试，成功次数累积后把速率上调 8%，触发 429 时把速率减半，于是付费账号会逐步跑满自己的额度。每个 Session 启动一个代理进程，速率与下一次可发送时刻记录在 `PI_ARK_AGENT_DIR/exa-proxy/state.json`，多个 Session 共享同一份调度。
+
+档位由 MCP 条目的环境变量决定：`EXA_API_KEY` 或 `PI_ARK_AGENT_DIR/secrets/exa` 提供密钥后默认使用 `auto`，从每秒 10 个起步、上限每秒 50 个；`EXA_PLAN` 可声明 `free`、`starter`、`developer`、`growth` 或 `auto`。`EXA_INITIAL_QPS`、`EXA_SEARCH_QPS`、`EXA_FETCH_QPS`、`EXA_SEARCH_IN_FLIGHT` 与 `EXA_FETCH_IN_FLIGHT` 分别覆盖起始速率、两个池的上限与并发数。
 
 ### 8.4 工具暴露
 

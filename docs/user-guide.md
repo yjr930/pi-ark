@@ -825,6 +825,16 @@ Development checkout 或带 `dev` prerelease 的本机安装会显示 developmen
 
 MCP server 定义保存在 `PI_ARK_AGENT_DIR/mcp.json`。`playwright` 与 `exa` 条目由 Pi-Ark 初始化，`exa` 默认启用并提供网页检索与页面抓取；其他 server 通过命令行或直接编辑该文件管理。以下命令中的 `pi-ark` 指安装目录中的稳定 CLI；未加入 PATH 时使用 `node "<prefix>/bin/pi-ark.mjs"` 替换。
 
+`exa` 是 Pi-Ark 自带的排队代理，默认使用 Exa 的免费额度（约每秒 3 个请求）。它把同时发出的调用排成队列，遇到 Exa 返回的 429 时等待后重试，因此一次发出多个搜索不会让会话失败。
+
+有 Exa 账号时，把 API key 写入 `PI_ARK_AGENT_DIR/secrets/exa`（权限 0600），代理下次连接时改用自己的额度，从每秒 10 个请求起步、上限每秒 50 个。也可以在 `mcp.json` 的 `exa` 条目里用 `env` 声明档位：
+
+```json
+"env": { "EXA_PLAN": "growth" }
+```
+
+档位取 `free`、`starter`、`developer`、`growth` 或 `auto`。队列的当前速率与下一次可发送时刻保存在 `PI_ARK_AGENT_DIR/exa-proxy/state.json`。
+
 列出 server 与连接状态：
 
 ```bash
