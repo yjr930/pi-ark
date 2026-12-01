@@ -204,6 +204,7 @@ app.get("/api/settings/preferences", async () => loadGlobalPreferences());
 app.put<{ Body: { value?: unknown } }>("/api/settings/cache-retention", async (request) => ({ cacheRetention: await saveCacheRetentionPreference(request.body?.value) }));
 app.put<{ Body: unknown }>("/api/settings/model-presets", async (request) => {
   const saved = await settings.saveModelPresets(request.body);
+  agents.broadcastModelPresets(saved);
   await agents.reloadIdleSessions();
   return saved;
 });

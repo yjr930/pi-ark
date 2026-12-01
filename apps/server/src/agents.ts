@@ -25,7 +25,7 @@ import { createMemoryExtension, createMemoryTools, MEMORY_TOOLS } from "./agent-
 import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js";
 import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_STATE_TYPE, QUESTION_TOOLS, questionToken, settledQuestionIds, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
 import { SubagentService, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
-import { resolveModelPreset, THINKING_LEVELS } from "./model-presets.js";
+import { resolveModelPreset, THINKING_LEVELS, type ModelPresetSettings } from "./model-presets.js";
 import { type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
 import { createResourceLoader as createWorkspaceResourceLoader } from "./resource-loader.js";
@@ -306,6 +306,11 @@ export class AgentService {
     else this.sessionPresets.delete(sessionId);
     if (this.canReloadResources(handle)) await this.reloadRuntime(handle);
     this.sendSnapshot(handle);
+  }
+
+  /** Shares a saved preset list with every open Session so its preset selector and delegation menu stay current. */
+  broadcastModelPresets(modelPresets: ModelPresetSettings): void {
+    for (const handle of this.handles.values()) this.broadcast(handle, { type: "model-presets", modelPresets });
   }
 
   async fork(workspace: WorkspaceDefinition, sessionId: string, entryId: string): Promise<{ id: string }> {

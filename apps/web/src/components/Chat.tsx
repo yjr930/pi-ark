@@ -570,6 +570,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
         setSnapshot((current) => current ? { ...current, subagents: payload.subagents } : current);
         onSessionChanged();
       }
+      if (payload.type === "model-presets") setPresetCatalog(payload.modelPresets as ModelPresetSettings);
       if (payload.type === "queue-state") applyAuthoritativeQueueState(payload as QueueState);
       if (payload.type === "agent-event") {
         const agentEvent = payload.event;

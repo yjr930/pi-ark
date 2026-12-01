@@ -804,7 +804,7 @@ interface TerminalInfo {
 | PUT | `/api/settings/agent-defaults` | 立即保存 message queue、compaction 和 retry defaults |
 | GET | `/api/settings/models` | Provider catalog model list |
 | GET/PUT | `/api/settings/model-preferences` | 已认证 Provider 的模型清单、checkbox、default 和 thinking level |
-| PUT | `/api/settings/model-presets` | Body 为 `{ defaultPresetId, presets }`，校验档位模型属于已勾选模型、档位配置的 thinking level 受该模型支持，保存后重载空闲 Session 并返回保存的预设 |
+| PUT | `/api/settings/model-presets` | Body 为 `{ defaultPresetId, presets }`，校验档位模型属于已勾选模型、档位配置的 thinking level 受该模型支持，保存后向连接的 Session 广播新的预设、重载空闲 Session，并返回保存的预设 |
 | POST | `/api/settings/models/refresh` | 重新读取 `models.json` 并刷新 Provider 目录，返回 `{ preferences, added, errors }` |
 | POST | `/api/settings/providers/:providerId/api-key` | 保存指定 Provider 的 API key |
 | DELETE | `/api/settings/providers/:providerId/credential` | 删除指定 Provider 的保存 credential |
@@ -894,6 +894,7 @@ Browser commands：
 
 Server messages：
 
+- `model-presets`，在预设保存后发送给所有连接的 Session，`modelPresets` 为保存后的预设列表
 - `snapshot`，其中 messages 包含 `messageId`，Session state 包含 `messageNumberOffset`、`messageSliceOffset`（完整 snapshot 省略该字段）、`totalDisplayMessages`、`targetMessageId`、`hasEarlierMessages`、`queueRevision` 和 `modelPresetId`（`null` 表示使用全局默认预设）
 - `subagent-state`，其中 `subagents` 包含委派记录、来源与受管状态
 - `queue-state`，其中包含 Queue items、`queueRevision` 和可选的 `confirmedOperationId`

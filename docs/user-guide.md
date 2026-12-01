@@ -372,11 +372,12 @@ Composer 底部提供 model 与 thinking 选择器，选择器直接显示当前
 
 在 Settings → Models & providers 的 Model presets 卡片中配置预设。每个预设是一组档位，Agent 委派 subagent 任务时为每个任务选择一个档位，档位决定子 Session 的模型与 thinking level。
 
-1. 在 Default preset 中选择新 Session 默认使用的预设。
-2. 在每个预设中填写档位名与描述文字。描述文字写给 Agent 看，说明什么任务适合这个档位。
+1. 在预设名称列表中点选一个预设，卡片显示它的档位。
+2. 点击 Edit 进入编辑，填写档位名与描述文字。描述文字写给 Agent 看，说明什么任务适合这个档位。
 3. 为档位选择模型。选择 Same as main Session 时，该档位沿用主会话的模型与 thinking level；选择具体模型后，必须为该档位选择一个 thinking level。
-4. 需要更多选择时点击 Add tier；需要更多组合时点击 Add preset。
-5. 点击 Save presets。保存后，已经打开的空闲 Session 会刷新 `subagent` 的档位菜单。
+4. 需要更多档位时点击 Add tier；需要更多预设时点击 Add preset。
+5. 点击卡片标题右侧的五角星，把该预设设为新 Session 的默认预设。
+6. 点击 Save presets。保存后，打开中的 Session 立即更新预设列表，空闲 Session 会刷新 `subagent` 的档位菜单。
 
 在 Session information 面板的 Model preset 行选择当前 Session 使用的预设；选择 Global default 时跟随 Default preset。Session 运行中与打开历史分支时不能修改。
 
