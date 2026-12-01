@@ -424,7 +424,7 @@ Agent 需要你确认或选择时，会在会话中显示一张问题卡片；�
 
 ### 批准删除命令
 
-Agent 准备执行包含删除文件的 bash 命令时，Pi-Ark 按全局或 Workspace 的有效规则处理。Settings → Agent behavior 的 Command approval 提供 Global defaults 与 Workspace overrides；每个 Workspace 默认继承全局，也可以选择 Custom。
+Agent 准备执行包含删除文件的 bash 命令时，Pi-Ark 按全局或 Workspace 的有效规则处理。Settings → Agent behavior 的 Command approval 卡片内包含 Global defaults 与 Workspace overrides；每个 Workspace 默认继承全局，也可以选择 Custom。
 
 - `Ask for approval` 在会话中暂停并显示审批卡片。查看卡片中的完整命令与识别到的删除命令（如 `rm`、`git clean`），点击 Approve 允许执行，点击 Deny 拒绝；Agent 会收到拒绝原因并改用其他方式。
 - `Allow` 直接执行删除命令，不显示审批卡片。
@@ -655,7 +655,7 @@ PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 
 ### Agent behavior → Command approval
 
-Command approval 控制删除指令审批。Global defaults 提供 Ask for approval、Allow 和 Auto-deny 三种模式；Workspace overrides 让每个 Workspace 选择继承全局或使用自己的模式与自动拒绝文本。模式为 Ask for approval 时，Agent 的 bash 命令包含删除文件的命令会暂停并等待批准；Allow 直接执行；Auto-deny 直接阻止并把可编辑的反馈文本返回给模型。改动对下一次工具调用生效。
+Command approval 控制删除指令审批。同一个卡片内的 Global defaults 提供 Ask for approval、Allow 和 Auto-deny 三种模式；Workspace overrides 子区块让每个 Workspace 选择继承全局或使用自己的模式与自动拒绝文本。模式为 Ask for approval 时，Agent 的 bash 命令包含删除文件的命令会暂停并等待批准；Allow 直接执行；Auto-deny 直接阻止并把可编辑的反馈文本返回给模型。改动对下一次工具调用生效。
 
 ### Memory
 

@@ -151,7 +151,7 @@ Agent 可以通过提问工具向用户提交一个带选项的问题组。阻�
 
 ### 删除指令审批
 
-Agent 的 `bash` 命令包含删除文件的命令时，Pi-Ark 按有效审批规则处理。Settings → Agent behavior 的 Command approval 提供 Global defaults 与 Workspace overrides；每个 Workspace 默认使用全局默认，也可以选择 `Custom` 保存自己的模式与反馈文本。改动对下一次工具调用生效。
+Agent 的 `bash` 命令包含删除文件的命令时，Pi-Ark 按有效审批规则处理。Settings → Agent behavior 的 Command approval 卡片内包含 Global defaults 与 Workspace overrides；每个 Workspace 默认使用全局默认，也可以选择 `Custom` 保存自己的模式与反馈文本。改动对下一次工具调用生效。
 
 - 全局默认与 Workspace 覆盖都提供 `Ask for approval`、`Allow`、`Auto-deny` 三种模式。
 - `Ask for approval` 暂停命令并在会话中显示审批卡片。卡片显示在发起命令的工具行下方，顶部为盾牌图标、`Delete command needs approval` 和 `Waiting` 状态；正文显示完整命令和识别到的删除命令；底部提供 `Deny` 与 `Approve`。批准后命令执行，工具行回到 Running 与 Completed；拒绝后该调用显示 Failed，并附上拒绝原因。

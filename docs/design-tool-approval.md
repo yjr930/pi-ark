@@ -11,7 +11,7 @@
 
 Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 对象中，结构与全局默认相同。没有 `approvals` 字段表示该 Workspace 继承全局默认；所有 Workspace 默认都继承全局。旧的布尔 `deleteCommands` 配置继续兼容：`true` 迁移为 `on`，`false` 迁移为 `off`，缺失时使用 `on`。
 
-Settings 的 Agent behavior 类别提供两个区域：Global defaults 与 Workspace overrides。Workspace overrides 可以选择一个 Workspace，并选择 `Use global default` 或 `Custom`。两种作用域都提供三种模式；模式为 Auto-deny 时可以编辑自动拒绝反馈文本。配置在每次识别到删除命令时读取，因此改动对下一次工具调用生效；父子 Session 使用发起命令的 Workspace 的有效配置。
+Settings 的 Agent behavior 类别在同一个 Command approval 卡片内提供 Global defaults 与 Workspace overrides 两个区块。Workspace overrides 可以选择一个 Workspace，并选择 `Use global default` 或 `Custom`。两种作用域都提供三种模式；模式为 Auto-deny 时可以编辑自动拒绝反馈文本。配置在每次识别到删除命令时读取，因此改动对下一次工具调用生效；父子 Session 使用发起命令的 Workspace 的有效配置。
 
 ## 识别范围
 

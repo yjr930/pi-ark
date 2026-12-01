@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
-import { Check, CircleAlert, Folder, LoaderCircle, Save, ShieldAlert } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle, Save, ShieldAlert } from "lucide-react";
 import { api } from "../api";
 import type { ApprovalSettingsView, DeleteCommandApprovalMode, DeleteCommandApprovalSettings, Workspace } from "../types";
 import { Select } from "./Select";
@@ -111,26 +111,28 @@ export const ApprovalSettings = forwardRef<ApprovalSettingsHandle, ApprovalSetti
   return <div className="approval-settings">
     {notice && <div role="status" className={`settings-notice ${notice.kind}`}>{notice.kind === "success" ? <Check size={15} /> : <CircleAlert size={15} />}{notice.text}</div>}
     <section className="settings-section" aria-labelledby={globalTitleId}>
-      <div className="settings-section-title"><ShieldAlert size={17} /><div><h3 id={globalTitleId}>Command approval</h3><p>Delete commands can wait for approval, run without asking, or be denied automatically. Workspaces inherit this global default unless they have an override.</p></div></div>
+      <div className="settings-section-title"><ShieldAlert size={17} /><div><h3 id={globalTitleId}>Command approval</h3><p>Delete commands can wait for approval, run without asking, or be denied automatically. Each workspace inherits this global default unless it has an override.</p></div></div>
       {!view ? <div className="settings-inline-loading" role="status">{loading ? <LoaderCircle size={16} className="agent-resource-spin" /> : <CircleAlert size={16} />}{loading ? "Loading command approval…" : "Command approval is unavailable."}</div> : <>
-        <div className="settings-rows"><div className="settings-row"><div><strong>Global default</strong><span>Current mode: {modeLabel(view.global.deleteCommands)}.</span></div><Select ariaLabel="Global delete command approval" value={view.global.deleteCommands} options={modeOptions} disabled={saving || loading} onChange={(value) => void saveGlobal({ ...view.global, deleteCommands: value as DeleteCommandApprovalMode }, "Global command approval saved.")} /></div></div>
-        {view.global.deleteCommands === "deny" && <DenyMessageEditor value={globalDraft} savedValue={view.global.deleteCommandsDenyMessage} saving={saving} onChange={setGlobalDraft} onSave={() => void saveGlobal({ ...view.global, deleteCommandsDenyMessage: globalDraft.trim() }, "Auto-deny message saved.")} onCancel={() => setGlobalDraft(view.global.deleteCommandsDenyMessage)} />}
-      </>}
-    </section>
-    <section className="settings-section" aria-labelledby={workspaceTitleId}>
-      <div className="settings-section-title"><Folder size={17} /><div><h3 id={workspaceTitleId}>Workspace overrides</h3><p>Each workspace can inherit the global default or keep its own mode and auto-deny message.</p></div></div>
-      {workspacesLoading ? <div className="settings-inline-loading" role="status"><LoaderCircle size={16} className="agent-resource-spin" />Loading Workspaces…</div> : !selected ? <p className="approval-settings-caption">Open a Workspace to configure an override.</p> : <>
-        <div className="settings-field approval-workspace-field"><span>Workspace</span><Select ariaLabel="Workspace for command approval" value={selectedId} options={workspaces.map((item) => ({ value: item.id, label: item.name, description: item.path }))} disabled={saving || loading} onChange={(id) => setSelection({ origin: workspaceId, id })} /></div>
-        {view && <>
-          <div className="settings-rows"><div className="settings-row"><div><strong>Configuration</strong><span>Global default: {modeLabel(view.global.deleteCommands)} · Effective: {modeLabel(effectiveMode || "on")}</span></div><Select ariaLabel="Workspace command approval scope" value={override ? "custom" : "inherit"} options={scopeOptions} disabled={saving || loading} onChange={(value) => {
-            if (value === "inherit") { if (override) void saveWorkspace({ useGlobal: true }); return; }
-            if (!override) void saveWorkspace({ useGlobal: false, deleteCommands: view.global.deleteCommands, deleteCommandsDenyMessage: view.global.deleteCommandsDenyMessage });
-          }} /></div></div>
-          {override && <>
-            <div className="settings-rows"><div className="settings-row"><div><strong>Delete commands</strong><span>Applies only to {selected.name}.</span></div><Select ariaLabel="Workspace delete command approval" value={override.deleteCommands} options={modeOptions} disabled={saving || loading} onChange={(value) => void saveWorkspace({ useGlobal: false, deleteCommands: value as DeleteCommandApprovalMode, deleteCommandsDenyMessage: override.deleteCommandsDenyMessage })} /></div></div>
-            {override.deleteCommands === "deny" && <DenyMessageEditor value={workspaceDraft} savedValue={override.deleteCommandsDenyMessage} saving={saving} onChange={setWorkspaceDraft} onSave={() => void saveWorkspace({ useGlobal: false, deleteCommands: "deny", deleteCommandsDenyMessage: workspaceDraft.trim() })} onCancel={() => setWorkspaceDraft(override.deleteCommandsDenyMessage)} />}
+        <div className="approval-global">
+          <div className="settings-rows"><div className="settings-row"><div><strong>Global default</strong><span>Current mode: {modeLabel(view.global.deleteCommands)}.</span></div><Select ariaLabel="Global delete command approval" value={view.global.deleteCommands} options={modeOptions} disabled={saving || loading} onChange={(value) => void saveGlobal({ ...view.global, deleteCommands: value as DeleteCommandApprovalMode }, "Global command approval saved.")} /></div></div>
+          {view.global.deleteCommands === "deny" && <DenyMessageEditor value={globalDraft} savedValue={view.global.deleteCommandsDenyMessage} saving={saving} onChange={setGlobalDraft} onSave={() => void saveGlobal({ ...view.global, deleteCommandsDenyMessage: globalDraft.trim() }, "Auto-deny message saved.")} onCancel={() => setGlobalDraft(view.global.deleteCommandsDenyMessage)} />}
+        </div>
+        <div className="approval-subsection approval-workspace" aria-labelledby={workspaceTitleId}>
+          <div className="approval-subsection-title"><h4 id={workspaceTitleId}>Workspace overrides</h4><p>Choose a workspace, then inherit the global default or keep its own mode and auto-deny message.</p></div>
+          {workspacesLoading ? <div className="settings-inline-loading" role="status"><LoaderCircle size={16} className="agent-resource-spin" />Loading Workspaces…</div> : !selected ? <p className="approval-settings-caption">Open a Workspace to configure an override.</p> : <>
+            <div className="settings-field approval-workspace-field"><span>Workspace</span><Select ariaLabel="Workspace for command approval" value={selectedId} options={workspaces.map((item) => ({ value: item.id, label: item.name, description: item.path }))} disabled={saving || loading} onChange={(id) => setSelection({ origin: workspaceId, id })} /></div>
+            {view && <>
+              <div className="settings-rows"><div className="settings-row"><div><strong>Configuration</strong><span>Global default: {modeLabel(view.global.deleteCommands)} · Effective: {modeLabel(effectiveMode || "on")}</span></div><Select ariaLabel="Workspace command approval scope" value={override ? "custom" : "inherit"} options={scopeOptions} disabled={saving || loading} onChange={(value) => {
+                if (value === "inherit") { if (override) void saveWorkspace({ useGlobal: true }); return; }
+                if (!override) void saveWorkspace({ useGlobal: false, deleteCommands: view.global.deleteCommands, deleteCommandsDenyMessage: view.global.deleteCommandsDenyMessage });
+              }} /></div></div>
+              {override && <>
+                <div className="settings-rows"><div className="settings-row"><div><strong>Delete commands</strong><span>Applies only to {selected.name}.</span></div><Select ariaLabel="Workspace delete command approval" value={override.deleteCommands} options={modeOptions} disabled={saving || loading} onChange={(value) => void saveWorkspace({ useGlobal: false, deleteCommands: value as DeleteCommandApprovalMode, deleteCommandsDenyMessage: override.deleteCommandsDenyMessage })} /></div></div>
+                {override.deleteCommands === "deny" && <DenyMessageEditor value={workspaceDraft} savedValue={override.deleteCommandsDenyMessage} saving={saving} onChange={setWorkspaceDraft} onSave={() => void saveWorkspace({ useGlobal: false, deleteCommands: "deny", deleteCommandsDenyMessage: workspaceDraft.trim() })} onCancel={() => setWorkspaceDraft(override.deleteCommandsDenyMessage)} />}
+              </>}
+            </>}
           </>}
-        </>}
+        </div>
       </>}
     </section>
   </div>;
