@@ -3,9 +3,11 @@ import { readFile, mkdir, writeFile, access, rename, copyFile } from "node:fs/pr
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { cacheRetention, parseCacheRetention, type CacheRetentionValue } from "./cache-retention.js";
 import { normalizeMemoryDefaults, validateMemorySettingsPatch, type MemorySettings } from "./memory-settings.js";
 import { normalizeTerminalSettings, resolveTerminalShell, validateTerminalSettings, type TerminalSettings } from "./terminal-shells.js";
 import { DEFAULT_DELETE_COMMAND_DENY_MESSAGE, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode, type DeleteCommandApprovalSettings } from "./tool-approvals.js";
+export type { CacheRetentionValue } from "./cache-retention.js";
 export type { MemorySettings } from "./memory-settings.js";
 export type { TerminalSettings, TerminalShell, TerminalProfile } from "./terminal-shells.js";
 export type { DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "./tool-approvals.js";
@@ -40,6 +42,8 @@ export interface GlobalPreferences {
   skills: SkillSelection;
   memory: MemorySettings;
   approvals: ApprovalSettings;
+  /** Prompt cache retention requested for model requests that a Session does not override. */
+  cacheRetention: CacheRetentionValue;
 }
 
 export const arkHome = resolve(process.env.PI_ARK_HOME || join(homedir(), ".pi-ark"));
@@ -172,7 +176,19 @@ function normalizeGlobalPreferences(input?: Partial<GlobalPreferences>): GlobalP
     skills: normalizeSkillSelection(input?.skills),
     memory: normalizeMemoryDefaults(input?.memory),
     approvals: normalizeApprovalSettings(input?.approvals),
+    cacheRetention: parseCacheRetention(input?.cacheRetention) ?? "short",
   };
+}
+
+export async function saveCacheRetentionPreference(value: unknown): Promise<CacheRetentionValue> {
+  const retention = parseCacheRetention(value);
+  if (!retention) throw Object.assign(new Error("Cache retention must be short or long"), { statusCode: 400 });
+  const next = await updateGlobalConfig((current) => ({
+    ...current,
+    preferences: { ...normalizeGlobalPreferences(current.preferences), cacheRetention: retention },
+  }));
+  cacheRetention.setDefault(next.preferences.cacheRetention);
+  return next.preferences.cacheRetention;
 }
 
 export function normalizeApprovalSettings(input: unknown): ApprovalSettings {

@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { AgentService } from "./agents.js";
 import { AuthFlowService } from "./auth-flows.js";
 import { AuthService } from "./auth.js";
-import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
+import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveCacheRetentionPreference, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
 import { createSessionGroup, deleteSessionGroup, listSessionGroups, renameSessionGroup } from "./session-metadata.js";
 import { getApprovalSettingsView, saveWorkspaceApprovalSettings } from "./approval-settings.js";
 import { McpService } from "./mcp.js";
@@ -201,6 +201,7 @@ function terminalSettingsResponse(terminal: TerminalSettings) {
 app.get("/api/settings/terminal", async () => terminalSettingsResponse((await loadGlobalPreferences()).terminal));
 app.put<{ Body: TerminalSettings }>("/api/settings/terminal", async (request) => terminalSettingsResponse(await saveTerminalSettings(request.body)));
 app.get("/api/settings/preferences", async () => loadGlobalPreferences());
+app.put<{ Body: { value?: unknown } }>("/api/settings/cache-retention", async (request) => ({ cacheRetention: await saveCacheRetentionPreference(request.body?.value) }));
 app.put<{ Body: { files: GlobalPreferences["files"] } }>("/api/settings/preferences", async (request) => saveGlobalPreferences(request.body));
 app.put<{ Body: { deleteCommands?: unknown; deleteCommandsDenyMessage?: unknown } }>("/api/settings/approvals", async (request) => saveApprovalSettings(request.body));
 app.get<{ Params: { workspaceId: string } }>("/api/workspaces/:workspaceId/approvals", async (request) => getApprovalSettingsView(workspaces.get(request.params.workspaceId)));
@@ -347,7 +348,7 @@ app.get<{ Params: { workspaceId: string; sessionId: string }; Querystring: { mes
   const connection = agents.connect(workspace, request.params.sessionId, socket, { targetMessage, leafEntryId: request.query.leafEntryId, snapshotsOnly: request.query.snapshotsOnly === "1", stream: request.query.stream, start: Number.isInteger(requestedStart) && requestedStart >= 0 ? requestedStart : undefined });
   const onMessage = async (raw: Buffer) => {
     try {
-      const message = JSON.parse(raw.toString()) as { type?: string; text?: string; name?: string; provider?: string; model?: string; level?: string; instructions?: string; attachments?: Array<{ name: string; mimeType: string; data: string }>; toolCallId?: string; answers?: unknown; approvalId?: string };
+      const message = JSON.parse(raw.toString()) as { type?: string; text?: string; name?: string; provider?: string; model?: string; level?: string; value?: string; instructions?: string; attachments?: Array<{ name: string; mimeType: string; data: string }>; toolCallId?: string; answers?: unknown; approvalId?: string };
       if (request.query.leafEntryId && message.type !== "load-earlier") throw Object.assign(new Error("Open the current conversation to send commands"), { statusCode: 409 });
       if (message.type === "prompt" && (message.text?.trim() || message.attachments?.length)) await agents.prompt(workspace, request.params.sessionId, message.text || "", message.attachments || []);
       else if (message.type === "load-earlier") agents.loadEarlier(workspace, request.params.sessionId, socket);
@@ -360,6 +361,7 @@ app.get<{ Params: { workspaceId: string; sessionId: string }; Querystring: { mes
       else if (message.type === "rename-session" && message.name?.trim()) await agents.updateSession(workspace, request.params.sessionId, { name: message.name });
       else if (message.type === "set-model" && message.provider && message.model) await agents.setModel(workspace, request.params.sessionId, message.provider, message.model);
       else if (message.type === "set-thinking-level" && message.level) await agents.setThinkingLevel(workspace, request.params.sessionId, message.level);
+      else if (message.type === "set-cache-retention" && message.value) await agents.setCacheRetention(workspace, request.params.sessionId, message.value);
       else socket.send(JSON.stringify({ type: "error", message: "Unknown agent command" }));
     } catch (error) {
       socket.send(JSON.stringify({ type: "error", message: error instanceof Error ? error.message : "Agent command failed" }));

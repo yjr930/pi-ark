@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type ScopedModel } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { loadConfig, piArkAgentDir } from "./config.js";
+import { applyCacheRetention, cacheRetention } from "./cache-retention.js";
 import type { AuthFlowInteraction } from "./auth-flows.js";
 import { createProviderPluginConfig, loadProviderInstances, loadProviderPlugins, providerInstanceStatePath, providerPluginDir, providerPluginSignature, saveProviderInstances, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
 
@@ -45,9 +46,16 @@ export class SettingsService {
     const agentDir = piArkAgentDir;
     const manager = createGlobalSettingsManager(cwd);
     const models = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), refreshOnCreate: true });
+    applyCacheRetention(models);
+    cacheRetention.setDefault((await loadConfig()).preferences.cacheRetention);
     const service = new SettingsService(manager, models);
     await service.reloadProviderPlugins();
     return service;
+  }
+
+  /** Runtime shared with Agent Sessions so per-request settings reach every model call. */
+  get modelRuntime(): ModelRuntime {
+    return this.models;
   }
 
   async reloadProviderPlugins(): Promise<void> {

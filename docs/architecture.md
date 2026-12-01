@@ -374,7 +374,7 @@ Snapshot 包含以下状态：
 - `messageNumberOffset`、`totalDisplayMessages`、`targetMessageId` 和 `hasEarlierMessages`。
 - Streaming 和 idle 状态。
 - `subagents` 的任务关系与状态，以及可选的历史分支 `leafEntryId`。
-- 当前 model 和 thinking level。
+- 当前 model、thinking level 和 prompt cache retention。
 - 可用 thinking levels。
 - Queue。
 - `activity`：当前或最近的 reload、compact 操作状态。
@@ -501,9 +501,11 @@ Pi-Ark 默认使用 `PI_ARK_HOME/pi-agent`。`PI_ARK_AGENT_DIR` 可以覆盖该�
 
 SettingsService 使用 pi 的 SettingsManager 和 ModelRuntime。`SettingsService.create()` 调用 `reloadProviderPlugins()`，读取 `PI_ARK_AGENT_DIR/provider-plugins` 下的 Provider 插件与 `provider-instances.json`，对每个有效实例调用 `ModelRuntime.registerProvider(instance.id, createProviderPluginConfig(...))`。实例 id 来自用户输入的渠道名 slug，实例名称作为 Provider 显示名，API key 保存在 `auth.json`。插件缺失或配置无效的实例不注册，诊断保存在 SettingsService 并显示在 Add custom provider 对话框。Provider 实例进入 Provider 列表、模型偏好、Session 模型接口和模型校验。`POST /api/settings/provider-plugins/reload` 重新读取插件与实例并重新注册，随后重载空闲 Session。
 
+AgentSession 通过 `createAgentSession({ modelRuntime: settings.modelRuntime })` 共用这个 ModelRuntime，Provider 注册、credential 与模型快照在 Settings 和所有 Session 之间一致。`cache-retention.ts` 给 runtime 的 `streamSimple` 附加 `cacheRetention` 请求选项：Session 有覆盖时使用覆盖值，否则使用 `preferences.cacheRetention`；请求已经带值时保持原值，compaction 因此继续发送 `none`。默认值同时写入服务进程的 `PI_CACHE_RETENTION`，pi 的 cache warmer 按这个值计算续期时刻。Session 覆盖保存在 `<workspace>/.pi-ark/sessions-meta.json` 的 `cacheRetention` 字段，打开 Session 时载入内存，删除 Session 时清除；fork 复制来源 Session 的覆盖。
+
 Global settings 分布在以下文件：
 
-- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值和删除审批全局默认）：`PI_ARK_HOME/config.json`。
+- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
 - Enabled models、default provider/model/thinking、queue modes、compaction 和 retry：`PI_ARK_AGENT_DIR/settings.json`。
 - Credentials：`PI_ARK_AGENT_DIR/auth.json`。
 - Custom models：`PI_ARK_AGENT_DIR/models.json`。
@@ -626,12 +628,13 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
       "disabledWorkspace": {}
     },
     "memory": { "enabled": false, "autoIndex": false, "proactive": false, "reviewEntries": true },
-    "approvals": { "deleteCommands": "on", "deleteCommandsDenyMessage": "用户不允许 Agent 删除文件，该命令没有执行。" }
+    "approvals": { "deleteCommands": "on", "deleteCommandsDenyMessage": "用户不允许 Agent 删除文件，该命令没有执行。" },
+    "cacheRetention": "short"
   }
 }
 ```
 
-缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
 
 ### Settings 的页面缓存
 
@@ -696,7 +699,7 @@ Workspace 注册记录的 `memoryStoreId` 指向对应的 Memory 文件。新注
 | `<workspace>/.pi/skills/` | 兼容位置，Pi 自身读取的 Workspace skill |
 | `<workspace>/.pi/mcp.json` | 兼容位置，项目级 MCP server 定义 |
 | `<workspace>/.agents/skills/` | 兼容位置，Pi 从工作区到仓库根目录读取的 skill |
-| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups 和 group definitions |
+| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups、group definitions 与 Session 的 prompt cache retention 覆盖 |
 | `<workspace>/.pi-ark/settings.json` | Workspace 级删除审批覆盖；缺失 `approvals` 时继承全局 |
 | `<workspace>/.pi-ark/attachments/<session>/` | Session attachments |
 
@@ -808,7 +811,8 @@ interface TerminalInfo {
 | GET | `/api/settings/session-models` | 当前已勾选且可用的 Session models |
 | GET/PUT | `/api/settings/system-prompt` | 读取 effective prompt preview，或保存 Global append |
 | GET/PATCH | `/api/settings/memory` | 返回 `{ defaults, prompt }`（`prompt` 为内置的主动提议提示词）。PATCH 支持部分布尔字段（`enabled`、`autoIndex`、`proactive` 和 `reviewEntries`），省略字段保持原值 |
-| GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory` 和 `approvals`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
+| GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
+| PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
 | GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
@@ -881,6 +885,7 @@ Browser commands：
 - `rename-session`
 - `set-model`
 - `set-thinking-level`
+- `set-cache-retention`，`value` 为 `short` 或 `long`，写入该 Session 的 metadata 并影响后续模型请求
 
 Server messages：
 

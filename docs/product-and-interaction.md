@@ -254,7 +254,7 @@ Rollback 只改变 conversation branch，不修改 Workspace 文件。用户可�
 
 ### Session information
 
-Header 的 Session information 面板显示创建时间、更新时间、消息数量、context token、context window、context 使用百分比、input token 总量、output token 总量和费用，并提供 Copy session URL 与 Compact、Wide、Full conversation width 选项。复制按钮的文字保持单行，复制完成后的 Session URL copied 也保持单行。桌面端的面板宽度为 350px，窄屏中的面板按屏幕宽度调整；底部空间不足时，复制按钮和 conversation width 控件按整个控件换行排列。
+Header 的 Session information 面板显示创建时间、更新时间、消息数量、context token、context window、context 使用百分比、input token 总量、output token 总量、费用和 prompt cache retention，并提供 Copy session URL 与 Compact、Wide、Full conversation width 选项。cache retention 行显示当前生效值与来源（Default 或 Session override），右侧的 short 与 long 按钮切换当前 Session 使用的保留时长；切换写入该 Session 的 metadata，从下一个模型请求开始生效，打开历史分支时不可操作。复制按钮的文字保持单行，复制完成后的 Session URL copied 也保持单行。桌面端的面板宽度为 350px，窄屏中的面板按屏幕宽度调整；底部空间不足时，复制按钮和 conversation width 控件按整个控件换行排列。
 
 ## Files
 
@@ -287,7 +287,7 @@ Terminal 命令使用 Pi-Ark 服务账号的系统权限，并以 Workspace 目�
 Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认值和 Workspace 覆盖选项。Appearance 与 Terminal 字体的设置保存在当前浏览器中。桌面端的左侧按类别导航，右侧显示当前类别；移动端使用可横向滚动的类别导航。移动端的顶部栏跟随当前 theme，侧栏在展开时显示阴影。类别如下：
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
-- Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model 和 default thinking level。
+- Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model、default thinking level 和 default prompt cache retention。
 - Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
@@ -302,7 +302,7 @@ Keep line breaks（按原文换行）默认开启，会话和 Markdown 文件中
 
 Settings 在首次访问后保留在当前页面的内存中。页面切换保留已加载的数据、所选类别、各类别的滚动位置和草稿（提示词与 Terminal shell 设置）。模型数据独立加载；effective prompt preview 在展开时加载；Skills、MCP 与 Extensions 数据在首次进入对应类别时加载；Terminal shell 设置在首次进入 Terminal 类别时加载；release 信息在首次进入 Maintenance 时加载。Refresh settings 主动重新读取当前类别需要的数据；在 Terminal 类别中刷新时，页面更新 Server 配置与 profiles，同时保留尚未保存的草稿和刷新期间的新编辑内容。离开 Settings 时，页面清空尚未提交的 API key，并暂停 subscription 登录的轮询。
 
-模型 checkbox 使用填色表示启用，使用空白状态表示关闭。切换非默认模型的启用状态时，页面保留当前的 default model 和 Default thinking level。关闭 default model 时，页面选择模型列表中第一个仍启用的模型作为新 default，并将 thinking level 调整为新 default 支持的等级。最后一个启用的模型保持启用，并显示 Select at least one model 提示。
+模型 checkbox 使用填色表示启用，使用空白状态表示关闭。切换非默认模型的启用状态时，页面保留当前的 default model 和 Default thinking level。关闭 default model 时，页面选择模型列表中第一个仍启用的模型作为新 default，并将 thinking level 调整为新 default 支持的等级。最后一个启用的模型保持启用，并显示 Select at least one model 提示。Prompt cache retention 选择 short 或 long 后立即保存，作为没有 Session 覆盖时的默认值；已有 Session 在 Session information 中单独设置的值不被覆盖。
 
 Models shown in Pi-Ark 标题行在标题说明右侧依次提供 Provider 筛选器、Refresh models 按钮与搜索框。Provider 筛选器列出全部已连接的 Provider，包括尚未加载模型的实例，不提供全部选项；初次进入时选中当前管理的 Provider，该 Provider 没有模型时选中 default model 所在的 Provider，其次列表中的第一个 Provider。列表只显示所选 Provider 的模型，搜索框在所选 Provider 内匹配模型名称与标识。所选 Provider 没有加载到模型时，列表提示点击 Refresh models 获取模型。点击 Refresh models 后按钮显示 Refreshing，模型 checkbox 与星标暂时不可操作；刷新完成后列表原地更新，提示显示新增模型数量，没有新增时显示 No new models。刷新不重启服务，当前 Session 的模型保持不变。部分 Provider 目录请求失败时，列表保留刷新前的内容，并提示失败的 Provider 名称。
 

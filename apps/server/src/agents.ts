@@ -6,6 +6,7 @@ import type { WebSocket } from "ws";
 import type { WorkspaceDefinition } from "./config.js";
 import { ensureWorkspaceState, loadGlobalPreferences, piArkAgentDir } from "./config.js";
 import { getSessionMetadata, listSessionGroups, removeSessionMetadata, setSessionMetadata } from "./session-metadata.js";
+import { cacheRetention, parseCacheRetention } from "./cache-retention.js";
 import { createGlobalSettingsManager, type SettingsService } from "./settings.js";
 import { saveAttachments, type IncomingAttachment, type SavedAttachment } from "./attachments.js";
 import { createReadPiArkLinkTool, READ_PI_ARK_LINK } from "./agent-tools/read-pi-ark-link.js";
@@ -263,6 +264,17 @@ export class AgentService {
     this.sendSnapshot(handle);
   }
 
+  /** Stores the Session's own prompt cache retention. The next model request uses it. */
+  async setCacheRetention(workspace: WorkspaceDefinition, sessionId: string, value: unknown): Promise<void> {
+    const retention = parseCacheRetention(value);
+    if (!retention) throw Object.assign(new Error("Cache retention must be short or long"), { statusCode: 400 });
+    const handle = await this.getOrOpen(workspace, sessionId);
+    this.assertInteractive(workspace, sessionId);
+    await setSessionMetadata(workspace, sessionId, { cacheRetention: retention });
+    cacheRetention.setOverride(sessionId, retention);
+    this.sendSnapshot(handle);
+  }
+
   async fork(workspace: WorkspaceDefinition, sessionId: string, entryId: string): Promise<{ id: string }> {
     const handle = await this.getOrOpen(workspace, sessionId);
     const entry = handle.session.sessionManager.getEntry(entryId);
@@ -274,10 +286,12 @@ export class AgentService {
     const forkManager = SessionManager.open(sourcePath, sessionDirectory);
     const path = forkManager.createBranchedSession(entryId);
     if (!path) throw new Error("Session storage is unavailable");
-    const groups = (await getSessionMetadata(workspace))[sessionId]?.groups || [];
+    const source = (await getSessionMetadata(workspace))[sessionId];
+    const groups = source?.groups || [];
     const forked = await this.instantiate(workspace, SessionManager.open(path, sessionDirectory));
     if (handle.session.sessionName) forked.session.setSessionName(`${handle.session.sessionName} (fork)`);
-    if (groups.length) await setSessionMetadata(workspace, forked.session.sessionId, { groups });
+    if (groups.length || source?.cacheRetention) await setSessionMetadata(workspace, forked.session.sessionId, { ...(groups.length ? { groups } : {}), ...(source?.cacheRetention ? { cacheRetention: source.cacheRetention } : {}) });
+    cacheRetention.setOverride(forked.session.sessionId, source?.cacheRetention);
     return { id: forked.session.sessionId };
   }
 
@@ -419,6 +433,7 @@ export class AgentService {
     if (info) await unlink(info.path);
     await rm(join(workspace.path, ".pi-ark", "attachments", sessionId), { recursive: true, force: true });
     await removeSessionMetadata(workspace, sessionId);
+    cacheRetention.setOverride(sessionId, undefined);
     await this.subagents.deleted(workspace, sessionId);
   }
 
@@ -913,7 +928,7 @@ export class AgentService {
     const tools = [...new Set([...activeTools, "codemode", ...(memory ? MEMORY_TOOLS : [])])];
     const customTools = [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), ...(!origin ? [this.subagentTool(workspace, manager.getSessionId())] : []), ...questionTools, ...(memory ? createMemoryTools(workspace, memory, memoryStoreId, ensureMemoryStore) : [])];
     const { session, modelFallbackMessage } = await createAgentSession({
-      cwd: workspace.path, sessionManager: manager, settingsManager, tools, customTools, resourceLoader,
+      cwd: workspace.path, modelRuntime: this.settings.modelRuntime, sessionManager: manager, settingsManager, tools, customTools, resourceLoader,
       model: previous?.model ?? configuration?.model ?? (hasExistingSession ? undefined : modelConfiguration.model),
       thinkingLevel: previous?.thinkingLevel ?? configuration?.thinkingLevel, scopedModels: modelConfiguration.scopedModels,
       ...(previous ? { sessionStartEvent: { type: "session_start", reason: "reload" } } : {}),
@@ -923,6 +938,8 @@ export class AgentService {
   }
 
   private async instantiateSession(workspace: WorkspaceDefinition, manager: SessionManager, configuration?: SubagentConfiguration): Promise<AgentHandle> {
+    const sessionId = manager.getSessionId();
+    cacheRetention.setOverride(sessionId, (await getSessionMetadata(workspace))[sessionId]?.cacheRetention);
     const { session, systemPromptAppend, modelFallbackMessage } = await this.buildSessionRuntime(workspace, manager, configuration);
     try { await session.bindExtensions({}); }
     catch (error) { await this.shutdownSession(session); session.dispose(); throw error; }
@@ -1174,6 +1191,7 @@ export class AgentService {
         model: handle.session.model ? { provider: handle.session.model.provider, id: handle.session.model.id } : null,
         thinkingLevel: handle.session.thinkingLevel,
         availableThinkingLevels: handle.session.getAvailableThinkingLevels(),
+        cacheRetention: cacheRetention.status(handle.session.sessionId),
         queue: handle.queue.map(({ id, mode, text }) => ({ id, mode, text })),
         activity: client.leafEntryId || !handle.activity ? undefined : { ...handle.activity },
         questions: deriveQuestionGroups(messages).filter((group) => group.mode === "blocking"),

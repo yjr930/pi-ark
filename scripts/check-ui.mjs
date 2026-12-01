@@ -1242,6 +1242,11 @@ try {
   await page.getByTitle("Session information").click();
   const sessionInfoPanel = page.locator(".session-info-panel");
   await assertSessionInfoActions(sessionInfoPanel);
+  const retentionRow = sessionInfoPanel.locator("dl > div").filter({ hasText: "Cache retention" });
+  assert.match(await retentionRow.innerText(), /Default/);
+  await retentionRow.getByRole("button", { name: "long", exact: true }).click();
+  await retentionRow.getByText("Session override", { exact: true }).waitFor();
+  assert.equal(await retentionRow.locator('button[aria-pressed="true"]').innerText(), "long");
   await sessionInfoPanel.getByRole("button", { name: "Copy session URL" }).click();
   await sessionInfoPanel.getByRole("button", { name: "Session URL copied", exact: true }).waitFor();
   await assertSessionInfoActions(sessionInfoPanel);

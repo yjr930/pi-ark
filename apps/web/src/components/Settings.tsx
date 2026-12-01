@@ -32,6 +32,7 @@ const categories = [
 type SettingsCategory = (typeof categories)[number]["id"];
 const thinkingOrder: GlobalSettings["thinkingLevel"][] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const queueOptions = [{ value: "one-at-a-time", label: "One at a time", description: "Process each queued message separately" }, { value: "all", label: "All queued", description: "Deliver all queued messages together" }];
+const cacheRetentionOptions = [{ value: "short", label: "short", description: "Provider default lifetime, such as 5 minutes on Anthropic" }, { value: "long", label: "long", description: "Extended lifetime, such as 1 hour on Anthropic and 24 hours on OpenAI" }];
 
 function closestThinkingLevel(levels: GlobalSettings["thinkingLevel"][], requested: GlobalSettings["thinkingLevel"]): GlobalSettings["thinkingLevel"] {
   if (levels.includes(requested)) return requested;
@@ -307,6 +308,16 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
     setGlobal(refreshed); setModelPreferences(preferences); setSubscriptionBusy(false); setNotice({ kind: "success", text: success });
   }
 
+  async function saveCacheRetention(value: GlobalSettings["cacheRetention"]) {
+    setSaving(true); setNotice(null);
+    try {
+      const saved = await api.saveCacheRetention(value);
+      setGlobal((current) => current ? { ...current, cacheRetention: saved.cacheRetention } : current);
+      setNotice({ kind: "success", text: "Prompt cache retention saved. Sessions using the default pick it up on their next request." });
+    } catch (reason) { setNotice({ kind: "error", text: reason instanceof Error ? reason.message : "Cannot save prompt cache retention" }); }
+    finally { setSaving(false); }
+  }
+
   async function subscriptionCompleted() {
     await refreshProviderAndModels("Subscription connected.");
   }
@@ -558,6 +569,7 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
             <div className="settings-grid">
               <label className="settings-field"><span>Manage Provider</span><Select ariaLabel="Provider" searchable searchPlaceholder="Search providers" value={providerId} onChange={(value) => void selectProvider(value)} options={global.providers.map(providerSelectOption)} /></label>
               <label className="settings-field"><span>Default thinking level</span><Select ariaLabel="Default model thinking level" value={modelPreferences?.thinkingLevel || "off"} disabled={!selectedDefaultModel} onChange={(value) => { if (modelPreferences) void persistModelPreferences({ ...modelPreferences, thinkingLevel: value as GlobalSettings["thinkingLevel"] }, "Thinking default saved."); }} options={(selectedDefaultModel?.thinkingLevels || ["off"]).map((level) => ({ value: level, label: level }))} /></label>
+              <label className="settings-field"><span>Prompt cache retention</span><Select ariaLabel="Prompt cache retention" value={global.cacheRetention} disabled={saving} onChange={(value) => void saveCacheRetention(value as GlobalSettings["cacheRetention"])} options={cacheRetentionOptions} /><small>Sent with every model request. Sessions that need another value change it in Session information.</small></label>
             </div>
             <div className="provider-status-row"><div className="provider-status"><i className={selectedProvider?.configured ? "configured" : ""} /><span>{selectedProvider?.configured ? `Authenticated${selectedProvider.authLabel ? ` · ${selectedProvider.authLabel}` : selectedProvider.authSource ? ` · ${selectedProvider.authSource}` : ""}` : "Authentication required"}</span></div><div className="provider-status-actions">{selectedProvider?.custom && <span className="provider-plugin-label">{selectedProvider.pluginName || selectedProvider.plugin}</span>}{selectedProvider?.canDisconnect && <button type="button" className="secondary-button provider-disconnect" disabled={saving} onClick={() => setDisconnectOpen(true)}><Unplug size={13} />Disconnect</button>}{selectedProvider?.custom && <button type="button" className="secondary-button provider-delete" disabled={saving || providerBusy} onClick={() => setDeleteProviderOpen(true)}><Trash2 size={13} />Delete provider</button>}</div></div>
             <div className="provider-custom-actions"><button type="button" className="secondary-button" disabled={saving || providerBusy} onClick={() => void openAddProvider()}><Plus size={13} />Add custom provider</button><button type="button" className="secondary-button" disabled={saving || providerBusy} onClick={() => void reloadProviderPlugins()}>{providerBusy ? <LoaderCircle size={13} className="model-refresh-spin" /> : <RefreshCw size={13} />}Reload provider plugins</button></div>

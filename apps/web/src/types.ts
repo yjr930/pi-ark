@@ -208,6 +208,8 @@ export interface AgentSnapshot {
   model: { provider: string; id: string } | null;
   thinkingLevel: string;
   availableThinkingLevels: string[];
+  /** Prompt cache retention applied to this Session's model requests. */
+  cacheRetention?: { value: CacheRetentionValue; source: "session" | "default" };
   queue: QueuedMessage[];
   queueRevision: number;
   activity?: SessionActivity;
@@ -530,11 +532,14 @@ export interface McpBrowserStatus {
   log?: string;
 }
 
+export type CacheRetentionValue = "short" | "long";
+
 export interface GlobalPreferences {
   agent: { systemPrompt: { append: string } };
   files: { showHiddenFiles: boolean; maxPreviewSizeMb: number };
   terminal: TerminalSettings;
   approvals: DeleteCommandApprovalSettings;
+  cacheRetention: CacheRetentionValue;
 }
 
 export interface ApprovalSettingsView {

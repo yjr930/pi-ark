@@ -92,6 +92,16 @@ try {
 
   await select("Models & providers");
   await expect(page.locator(".model-preferences-heading")).toContainText("Models shown in Pi-Ark");
+  const cacheRetention = page.getByRole("button", { name: "Prompt cache retention", exact: true });
+  await expect(cacheRetention).toContainText("short");
+  const retentionSaved = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/settings/cache-retention");
+  await cacheRetention.click();
+  await page.locator(".ark-select-menu").getByRole("option", { name: /^long/ }).click();
+  const retentionResponse = await retentionSaved;
+  assert.equal(retentionResponse.status(), 200);
+  assert.deepEqual(retentionResponse.request().postDataJSON(), { value: "long" });
+  await expect(cacheRetention).toContainText("long");
+  await expect(page.getByText(/Prompt cache retention saved/)).toBeVisible();
   await expect(modelProviderFilter).toContainText("OpenAI Codex (legacy)");
   assert.equal(await modelCheckbox("GPT-6").count(), 0);
   await modelProviderFilter.click();
@@ -149,6 +159,7 @@ try {
   await page.reload();
   await navigation().waitFor();
   await select("Models & providers");
+  await expect(page.getByRole("button", { name: "Prompt cache retention", exact: true })).toContainText("long");
   await expect(modelProviderFilter).toContainText("OpenAI Codex (legacy)");
   await expect(modelCheckbox("GPT-5.6 Sol")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("button", { name: "GPT-5.6 Sol is the default model", exact: true })).toHaveAttribute("aria-pressed", "true");

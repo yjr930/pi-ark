@@ -518,7 +518,7 @@ Agent 委派后，父 Session 的状态左侧显示 subagent 的分支 logo 与 
 
 ### 查看 Session information
 
-会话状态栏左侧依次显示标题、编辑标题按钮和状态。标题组不占用剩余空间；标题根据实际文字长度占用空间，达到当前上限后截断；编辑按钮紧跟标题。右侧只显示 context 百分比数字和信息按钮。网络中断后状态显示 `Reconnecting…`，页面自动重连，输入框草稿和 conversation 阅读位置保持不变。Server 拒绝连接时状态显示 `Disconnected`；`Disconnected` 和其他错误状态使用完整红灯、红色系底色和边框。移动端的过长状态文字会省略，红灯保持完整显示。点击信息按钮可以查看时间、消息数量、context 使用情况、token 总量和费用，并可以 Copy session URL 或选择 Compact、Wide、Full conversation width。
+会话状态栏左侧依次显示标题、编辑标题按钮和状态。标题组不占用剩余空间；标题根据实际文字长度占用空间，达到当前上限后截断；编辑按钮紧跟标题。右侧只显示 context 百分比数字和信息按钮。网络中断后状态显示 `Reconnecting…`，页面自动重连，输入框草稿和 conversation 阅读位置保持不变。Server 拒绝连接时状态显示 `Disconnected`；`Disconnected` 和其他错误状态使用完整红灯、红色系底色和边框。移动端的过长状态文字会省略，红灯保持完整显示。点击信息按钮可以查看时间、消息数量、context 使用情况、token 总量和费用，并可以 Copy session URL 或选择 Compact、Wide、Full conversation width。Cache retention 一行显示当前生效值和来源，点击 short 或 long 切换当前 Session 的提示缓存保留时长，从下一个模型请求开始生效。
 
 ## Files 页面
 
@@ -605,6 +605,7 @@ Conversation 区域包含两个开关。Hide reasoning 控制所有 Workspace �
 4. 在 Models shown in Pi-Ark 中选择需要出现在模型菜单中的模型。模型 checkbox 的填色状态表示启用，空白状态表示关闭。列表按 Provider 分组，标题行的 Provider 筛选器只列出已连接的 Provider，不提供全部选项，并默认选中当前管理的 Provider；搜索框在所选 Provider 内匹配模型。
 5. 点击模型行右侧的星标，将已勾选模型指定为新 Session 的 default。选择尚未勾选的模型作为 default 时，Pi-Ark 会同时勾选该模型。
 6. 选择 default model 支持的 Default thinking level。
+7. 在 Prompt cache retention 选择 short 或 long。short 使用 Provider 的默认缓存寿命，long 请求延长的缓存寿命（Anthropic 为 1 小时，OpenAI 为 24 小时）。
 
 #### 自定义 Provider 与中转站
 
@@ -623,7 +624,7 @@ Provider 插件的安装、更新与卸载是文件操作，由 Agent 使用 `pr
 
 Refresh models 重新读取 `models.json` 并刷新 Provider 目录。pi 自带 Provider 从 pi.dev 目录刷新；Provider 插件实例按插件的模型发现配置拉取模型；只声明静态模型的 `models.json` Provider 重新读取文件内容。刷新在运行中的服务里完成，不重启服务，进行中的 Session 保持当前模型。刷新期间按钮显示 Refreshing，模型 checkbox 与星标暂时不可操作；完成后提示新增模型数量，没有新增时提示 No new models。某个 Provider 的目录请求失败时，列表保留刷新前的内容，并提示该 Provider 名称。新出现的模型是否勾选取决于已保存的模型清单：之前勾选全部模型时，新模型自动启用；之前保存了显式清单时，新模型保持未勾选，手动勾选后进入模型菜单。
 
-模型 checkbox、default 和 Default thinking level 在选择后立即保存。切换普通模型的启用状态时，当前 default 和 Default thinking level 保持原值。关闭 default 模型时，Pi-Ark 从列表中选择第一个仍启用的模型作为新 default，并调整 thinking level 以匹配新 default。最后一个启用的模型保持启用，页面显示 Select at least one model 提示。已有 Session 会继续恢复它记录的当前模型；如果该模型后来取消勾选，composer 仍显示当前的 `provider/model` reference，模型菜单显示当前已勾选的模型。API key 输入是 write-only；输入后使用该区域内的 Save API key 或 Cancel。浏览器接收 credential 状态与来源，credential 内容保存在服务端。
+模型 checkbox、default 和 Default thinking level 在选择后立即保存。Prompt cache retention 同样立即保存，作为没有单独设置过的 Session 与新 Session 的默认值；单个 Session 的值在 Session information 中调整，不受后续默认值变更影响。切换普通模型的启用状态时，当前 default 和 Default thinking level 保持原值。关闭 default 模型时，Pi-Ark 从列表中选择第一个仍启用的模型作为新 default，并调整 thinking level 以匹配新 default。最后一个启用的模型保持启用，页面显示 Select at least one model 提示。已有 Session 会继续恢复它记录的当前模型；如果该模型后来取消勾选，composer 仍显示当前的 `provider/model` reference，模型菜单显示当前已勾选的模型。API key 输入是 write-only；输入后使用该区域内的 Save API key 或 Cancel。浏览器接收 credential 状态与来源，credential 内容保存在服务端。
 
 使用保存 credential 的 Provider 会显示 Disconnect。确认后，Pi-Ark 删除 `auth.json` 中该 Provider 的 credential。环境变量或 `models.json` 提供的认证继续由对应配置管理；Disconnect 的显示条件是 credential source 为 stored。断开后，Pi-Ark 保留仍可用的已勾选模型；如果没有剩余的已勾选模型，Pi-Ark 选择第一个仍可用模型作为模型清单和 default。
 
