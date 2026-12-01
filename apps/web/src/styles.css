@@ -721,6 +721,6 @@ html, body { color: var(--text); background: var(--bg); }
 .model-preset-inherit { min-width: 0; overflow: hidden; color: var(--muted-2); font-size: var(--fs-micro); text-overflow: ellipsis; white-space: nowrap; }
 .model-preset-add-tier { justify-self: start; }
 .model-preset-problem { margin: 0; color: var(--danger); font-size: var(--fs-caption); line-height: 1.45; }
-.session-preset-cell { max-width: 190px; }
+.session-preset-cell { max-width: 220px; }
 .session-preset-cell .ark-select-trigger { min-height: 26px; padding: 3px 26px 3px 8px; }
 @media (max-width: 760px) { .model-presets-heading { align-items: stretch; flex-direction: column; }.model-presets-actions { flex-wrap: wrap; }.model-preset-tier { grid-template-columns: minmax(0, 1fr); }.model-preset-tier-head { display: none; }.model-preset-tier > .secondary-button { justify-self: start; } }

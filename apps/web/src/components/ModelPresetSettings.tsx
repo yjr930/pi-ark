@@ -100,7 +100,7 @@ export function ModelPresetEditor({ presets, models, disabled, onSave }: { prese
           const levels = tier.model ? levelOptions.get(referenceValue(tier.model)) || [] : [];
           return <div className="model-preset-tier" key={tier.id}>
             <input aria-label={`Tier name in ${preset.name}`} value={tier.name} disabled={disabled || saving} onChange={(event) => updateTier(preset.id, tier.id, (current) => ({ ...current, name: event.target.value }))} />
-            <input aria-label={`Tier description in ${preset.name}`} placeholder="When the Agent should choose this tier" value={tier.description} disabled={disabled || saving} onChange={(event) => updateTier(preset.id, tier.id, (current) => ({ ...current, description: event.target.value }))} />
+            <input aria-label={`Tier description in ${preset.name}`} title={tier.description} placeholder="When the Agent should choose this tier" value={tier.description} disabled={disabled || saving} onChange={(event) => updateTier(preset.id, tier.id, (current) => ({ ...current, description: event.target.value }))} />
             <Select ariaLabel={`Tier model in ${preset.name}`} searchable value={referenceValue(tier.model)} options={modelOptions} disabled={disabled || saving} onChange={(value) => updateTier(preset.id, tier.id, (current) => {
               const model = parseReference(value);
               if (!model) return { ...current, model: null, thinkingLevel: undefined };
