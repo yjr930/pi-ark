@@ -73,6 +73,7 @@ export const api = {
   globalPreferences: () => request<import("./types").GlobalPreferences>("/api/settings/preferences"),
   saveGlobalPreferences: (settings: { files: import("./types").GlobalPreferences["files"] }) => request<import("./types").GlobalPreferences>("/api/settings/preferences", { method: "PUT", body: JSON.stringify(settings) }),
   saveCacheRetention: (value: import("./types").CacheRetentionValue) => request<{ cacheRetention: import("./types").CacheRetentionValue }>("/api/settings/cache-retention", { method: "PUT", body: JSON.stringify({ value }) }),
+  saveModelPresets: (presets: import("./types").ModelPresetSettings) => request<import("./types").ModelPresetSettings>("/api/settings/model-presets", { method: "PUT", body: JSON.stringify(presets) }),
   saveApprovalSettings: (settings: import("./types").DeleteCommandApprovalSettings) => request<import("./types").DeleteCommandApprovalSettings>("/api/settings/approvals", { method: "PUT", body: JSON.stringify(settings) }),
   workspaceApprovals: (workspaceId: string) => request<import("./types").ApprovalSettingsView>(`/api/workspaces/${encodeURIComponent(workspaceId)}/approvals`),
   saveWorkspaceApprovals: (workspaceId: string, settings: { useGlobal: boolean; deleteCommands?: import("./types").DeleteCommandApprovalMode; deleteCommandsDenyMessage?: string }) => request<import("./types").ApprovalSettingsView>(`/api/workspaces/${encodeURIComponent(workspaceId)}/approvals`, { method: "PUT", body: JSON.stringify(settings) }),

@@ -7,7 +7,9 @@ import { cacheRetention, parseCacheRetention, type CacheRetentionValue } from ".
 import { normalizeMemoryDefaults, validateMemorySettingsPatch, type MemorySettings } from "./memory-settings.js";
 import { normalizeTerminalSettings, resolveTerminalShell, validateTerminalSettings, type TerminalSettings } from "./terminal-shells.js";
 import { DEFAULT_DELETE_COMMAND_DENY_MESSAGE, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode, type DeleteCommandApprovalSettings } from "./tool-approvals.js";
+import { defaultModelPresetSettings, normalizeModelPresetSettings, type ModelPresetSettings } from "./model-presets.js";
 export type { CacheRetentionValue } from "./cache-retention.js";
+export type { ModelPreset, ModelPresetModelReference, ModelPresetSettings, ModelPresetTier, PresetThinkingLevel } from "./model-presets.js";
 export type { MemorySettings } from "./memory-settings.js";
 export type { TerminalSettings, TerminalShell, TerminalProfile } from "./terminal-shells.js";
 export type { DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "./tool-approvals.js";
@@ -42,6 +44,8 @@ export interface GlobalPreferences {
   skills: SkillSelection;
   memory: MemorySettings;
   approvals: ApprovalSettings;
+  /** Model presets that define the tiers a delegation can choose from. */
+  modelPresets: ModelPresetSettings;
   /** Prompt cache retention requested for model requests that a Session does not override. */
   cacheRetention: CacheRetentionValue;
 }
@@ -176,6 +180,7 @@ function normalizeGlobalPreferences(input?: Partial<GlobalPreferences>): GlobalP
     skills: normalizeSkillSelection(input?.skills),
     memory: normalizeMemoryDefaults(input?.memory),
     approvals: normalizeApprovalSettings(input?.approvals),
+    modelPresets: input?.modelPresets === undefined ? defaultModelPresetSettings() : normalizeModelPresetSettings(input.modelPresets),
     cacheRetention: parseCacheRetention(input?.cacheRetention) ?? "short",
   };
 }
@@ -189,6 +194,14 @@ export async function saveCacheRetentionPreference(value: unknown): Promise<Cach
   }));
   cacheRetention.setDefault(next.preferences.cacheRetention);
   return next.preferences.cacheRetention;
+}
+
+export async function saveModelPresetSettings(input: ModelPresetSettings): Promise<ModelPresetSettings> {
+  const next = await updateGlobalConfig((current) => ({
+    ...current,
+    preferences: { ...normalizeGlobalPreferences(current.preferences), modelPresets: normalizeModelPresetSettings(input) },
+  }));
+  return next.preferences.modelPresets;
 }
 
 export function normalizeApprovalSettings(input: unknown): ApprovalSettings {

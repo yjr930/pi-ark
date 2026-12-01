@@ -703,3 +703,24 @@ html, body { color: var(--text); background: var(--bg); }
   .memory-panel, .memory-empty { padding: 12px; }
   .memory-source :is(a, button) { min-height: 32px; }
 }
+
+.model-presets { display: grid; gap: 12px; }
+.model-presets-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.model-presets-default { width: min(260px, 100%); display: grid; gap: 7px; color: var(--muted); font-size: var(--fs-dense); font-weight: 650; }
+.model-presets-actions { display: flex; align-items: center; gap: 8px; }
+.model-preset { padding: 12px; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); }
+.model-preset-heading { display: flex; align-items: center; gap: 10px; }
+.model-preset-name { min-width: 0; flex: 1; height: 36px; padding: 0 10px; color: var(--text); border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: var(--fs-ui); font-weight: 650; }
+.model-preset-summary { flex: none; color: var(--muted-2); font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .04em; }
+.model-preset-tiers { display: grid; gap: 6px; }
+.model-preset-tier { display: grid; grid-template-columns: 130px minmax(0, 1fr) 210px 140px 32px; align-items: center; gap: 8px; }
+.model-preset-tier-head { color: var(--muted-2); font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .04em; }
+.model-preset-tier input { min-width: 0; width: 100%; height: 34px; padding: 0 9px; color: var(--text); border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: var(--fs-dense); }
+.model-preset-tier .ark-select-trigger { min-height: 34px; padding-top: 5px; padding-bottom: 5px; background: var(--surface); }
+.model-preset-tier > .secondary-button { width: 32px; min-height: 32px; padding: 0; }
+.model-preset-inherit { min-width: 0; overflow: hidden; color: var(--muted-2); font-size: var(--fs-micro); text-overflow: ellipsis; white-space: nowrap; }
+.model-preset-add-tier { justify-self: start; }
+.model-preset-problem { margin: 0; color: var(--danger); font-size: var(--fs-caption); line-height: 1.45; }
+.session-preset-cell { max-width: 190px; }
+.session-preset-cell .ark-select-trigger { min-height: 26px; padding: 3px 26px 3px 8px; }
+@media (max-width: 760px) { .model-presets-heading { align-items: stretch; flex-direction: column; }.model-presets-actions { flex-wrap: wrap; }.model-preset-tier { grid-template-columns: minmax(0, 1fr); }.model-preset-tier-head { display: none; }.model-preset-tier > .secondary-button { justify-self: start; } }

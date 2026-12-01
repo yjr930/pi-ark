@@ -102,7 +102,8 @@ try {
       assert.equal(id, selectedModel.id);
       return selectedModel;
     },
-  } satisfies Pick<SettingsService, "getSessionModelConfiguration" | "getModelContextWindow" | "resolveModel">;
+    getModelPresets: async () => ({ defaultPresetId: "inherit", presets: [{ id: "inherit", name: "Inherit main Session", tiers: [{ id: "inherit", name: "inherit", description: "Use the main Session model and thinking level.", model: null }] }] }),
+  } satisfies Pick<SettingsService, "getSessionModelConfiguration" | "getModelContextWindow" | "resolveModel" | "getModelPresets">;
   const service = agents = new AgentService(settings as unknown as SettingsService, new WorkspaceService([workspace]));
   const { handles } = service as unknown as { handles: Map<string, { session: AgentSession }> };
   function getHandle(id: string) {

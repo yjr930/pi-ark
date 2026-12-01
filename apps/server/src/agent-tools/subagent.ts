@@ -4,13 +4,22 @@ import { subagentResult } from "../subagents.js";
 import type { SubagentRun, SubagentTaskInput } from "../subagent-types.js";
 
 export const SUBAGENT = "subagent";
-export function createSubagentTool(dispatch: (toolCallId: string, tasks: SubagentTaskInput[], signal?: AbortSignal, onUpdate?: (run: SubagentRun) => void) => Promise<SubagentRun>) {
+export interface SubagentTierMenu { preset: { id: string; name: string }; tiers: Array<{ name: string; description: string }> }
+
+function tierMenuText(menu: SubagentTierMenu): string {
+  const tiers = menu.tiers.map((tier) => `- ${tier.name}: ${tier.description}`).join("\n");
+  return `Every task must name a model tier from the model preset "${menu.preset.name}":\n${tiers}\nChoose the tier that fits the task; the tier sets the child Session model and thinking level.`;
+}
+
+export function createSubagentTool(dispatch: (toolCallId: string, tasks: SubagentTaskInput[], signal?: AbortSignal, onUpdate?: (run: SubagentRun) => void) => Promise<SubagentRun>, menu: SubagentTierMenu) {
+  const tierNames = menu.tiers.map((tier) => tier.name).join(", ");
   return defineTool({
     name: SUBAGENT,
     label: "Subagents",
-    description: "Delegate 1–8 self-contained tasks to persistent child Pi-Ark Sessions. Tasks share workspace files. Omit the sessionId property to create a child inheriting this session's model and thinking level; never pass a placeholder such as none or __new__. Provide a returned sessionId to continue an idle child of this parent with its existing context and configuration. Up to 4 tasks per parent and 8 per server execute concurrently. This call waits for all tasks and streams progress. Supply an objective, expected result, file ownership, and optional Pi-Ark reference links with their purposes. Results include sessionId, status, up to 4096 bytes or 200 lines per task, session links, and final Message links; use read_pi_ark_link for full results or evidence. Child sessions have independent conversation context. A child cannot ask the user: when a result contains a Needs user decision section, ask the user yourself with the question tool and send the answer back as a new task to the same sessionId.",
+    description: `Delegate 1–8 self-contained tasks to persistent child Pi-Ark Sessions. Tasks share workspace files. ${tierMenuText(menu)} Omit the sessionId property to create a child; never pass a placeholder such as none or __new__. Provide a returned sessionId to continue an idle child of this parent with its existing context and configuration; a new tier applies to that turn. Up to 4 tasks per parent and 8 per server execute concurrently. This call waits for all tasks and streams progress. Supply an objective, expected result, file ownership, and optional Pi-Ark reference links with their purposes. Results include sessionId, status, up to 4096 bytes or 200 lines per task, session links, and final Message links; use read_pi_ark_link for full results or evidence. Child sessions have independent conversation context. A child cannot ask the user: when a result contains a Needs user decision section, ask the user yourself with the question tool and send the answer back as a new task to the same sessionId.`,
     promptSnippet: "Delegate self-contained tasks to persistent subagent Sessions",
     promptGuidelines: [
+      `Every delegated task needs a tier from the model preset "${menu.preset.name}"; the tier sets the child Session model and thinking level.`,
       "Use subagent for independent tasks with complete instructions and explicit expected results. Parallel editing tasks must have disjoint file ownership; coordinate shared-file changes sequentially.",
       "Use subagent references to share source messages. The subagent does not inherit your conversation. Keep commit, push, deployment, and service changes coordinated by the parent.",
       "To send another task to an existing subagent, pass its returned sessionId with complete task instructions and expectedResult. Each delegation keeps its own result links.",
@@ -23,6 +32,7 @@ export function createSubagentTool(dispatch: (toolCallId: string, tasks: Subagen
       title: Type.String({ minLength: 1, maxLength: 120 }),
       task: Type.String({ minLength: 1, maxLength: 16000 }),
       expectedResult: Type.String({ minLength: 1, maxLength: 4000 }),
+      tier: Type.String({ minLength: 1, maxLength: 40, description: `Model tier for this task. One of: ${tierNames}` }),
       references: Type.Optional(Type.Array(Type.Object({ link: Type.String({ maxLength: 1024 }), purpose: Type.String({ minLength: 1, maxLength: 1000 }), leafEntryId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) }), { maxItems: 8 })),
     }), { minItems: 1, maxItems: 8 }) }),
     executionMode: "sequential",

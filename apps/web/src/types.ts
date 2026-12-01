@@ -1,7 +1,9 @@
 import type { SubagentOrigin, SubagentSessionState } from "../../server/src/subagent-types";
 import type { SessionActivity } from "../../server/src/session-activity";
 import type { DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "../../server/src/tool-approvals";
-export type { SubagentSessionState, SubagentRun, SubagentOrigin } from "../../server/src/subagent-types";
+export type { SubagentSessionState, SubagentRun, SubagentOrigin, SubagentTierSelection } from "../../server/src/subagent-types";
+export type { ModelPreset, ModelPresetModelReference, ModelPresetSettings, ModelPresetTier } from "../../server/src/model-presets";
+import type { ModelPresetSettings } from "../../server/src/model-presets";
 export type { QuestionAnswer, QuestionGroupState, QuestionItem, QuestionOption } from "../../server/src/questions";
 export type { ToolApprovalRequest, DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "../../server/src/tool-approvals";
 export type { SessionActivity, SessionActivityKind, SessionActivityStatus } from "../../server/src/session-activity";
@@ -210,6 +212,8 @@ export interface AgentSnapshot {
   availableThinkingLevels: string[];
   /** Prompt cache retention applied to this Session's model requests. */
   cacheRetention?: { value: CacheRetentionValue; source: "session" | "default" };
+  /** Model preset this Session delegates with; null uses the global default preset. */
+  modelPresetId?: string | null;
   queue: QueuedMessage[];
   queueRevision: number;
   activity?: SessionActivity;
@@ -539,6 +543,7 @@ export interface GlobalPreferences {
   files: { showHiddenFiles: boolean; maxPreviewSizeMb: number };
   terminal: TerminalSettings;
   approvals: DeleteCommandApprovalSettings;
+  modelPresets: ModelPresetSettings;
   cacheRetention: CacheRetentionValue;
 }
 

@@ -1,12 +1,13 @@
-import { BookOpen, Check, CircleAlert, Cpu, Download, Eye, FileText, HardDrive, KeyRound, LoaderCircle, LogOut, MessageSquareText, PackageOpen, Palette, PanelLeft, Plug, Plus, Puzzle, RefreshCw, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Star, TerminalSquare, Timer, Trash2, Type, Unplug } from "lucide-react";
+import { BookOpen, Check, CircleAlert, Cpu, Download, Eye, FileText, HardDrive, KeyRound, Layers, LoaderCircle, LogOut, MessageSquareText, PackageOpen, Palette, PanelLeft, Plug, Plus, Puzzle, RefreshCw, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Star, TerminalSquare, Timer, Trash2, Type, Unplug } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { clearSessionCache, flushSessionCache, formatCacheSize, getSessionCacheSummary } from "../session-cache";
 import { themes } from "../theme";
 import { FONT_LEVELS, FONT_SCALE_STEP, MAX_FONT_SCALE, MIN_FONT_SCALE, levelPixels } from "../typography";
 import type { AppearanceSettings } from "../appearance";
-import type { GlobalSettings, ModelPreferences, ProviderPluginsResponse, ReleaseInfo, SubscriptionAuthFlow, GlobalPreferences, Workspace } from "../types";
+import type { GlobalSettings, ModelPreferences, ModelPresetSettings, ProviderPluginsResponse, ReleaseInfo, SubscriptionAuthFlow, GlobalPreferences, Workspace } from "../types";
 import { Select } from "./Select";
+import { ModelPresetEditor } from "./ModelPresetSettings";
 import { McpSettings } from "./McpSettings";
 import { MemorySettings, type MemorySettingsHandle } from "./MemorySettings";
 import { ApprovalSettings, type ApprovalSettingsHandle } from "./ApprovalSettings";
@@ -18,7 +19,7 @@ import type { TerminalSettingsHandle } from "./TerminalSettings";
 
 const categories = [
   { id: "appearance", label: "Appearance", description: "Theme, text size, and conversation display, saved in this browser.", icon: Palette },
-  { id: "models", label: "Models & providers", description: "Credentials, available models, and defaults for new Sessions.", icon: Cpu },
+  { id: "models", label: "Models & providers", description: "Credentials, available models, model presets, and defaults for new Sessions.", icon: Cpu },
   { id: "agent", label: "Agent behavior", description: "Shared instructions and conversation defaults.", icon: SlidersHorizontal },
   { id: "memory", label: "Memory", description: "Changes save automatically and take effect on the next turn in the main Session.", icon: BookOpen },
   { id: "skills", label: "Skills", description: "Agent skills available globally and in each workspace.", icon: Sparkles },
@@ -318,6 +319,16 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
     finally { setSaving(false); }
   }
 
+  async function saveModelPresets(next: ModelPresetSettings) {
+    setSaving(true); setNotice(null);
+    try {
+      const saved = await api.saveModelPresets(next);
+      setGlobal((current) => current ? { ...current, modelPresets: saved } : current);
+      setNotice({ kind: "success", text: "Model presets saved. Open Sessions reload their delegation tier menu." });
+    } catch (reason) { setNotice({ kind: "error", text: reason instanceof Error ? reason.message : "Cannot save model presets" }); throw reason; }
+    finally { setSaving(false); }
+  }
+
   async function subscriptionCompleted() {
     await refreshProviderAndModels("Subscription connected.");
   }
@@ -579,6 +590,10 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
               <div className="model-preferences-heading"><div className="model-preferences-title"><strong>Models shown in Pi-Ark</strong><span>Checked models appear in new and existing Session model menus. The starred model is the default for new Sessions.</span></div><div className="model-provider-filter"><Select ariaLabel="Filter models by Provider" value={activeModelProvider} onChange={setModelProviderFilter} options={modelProviderOptions} disabled={modelProviderOptions.length === 0} placeholder={global.providers.some((provider) => provider.configured) ? "Refresh to load models" : "No connected provider"} /></div><button type="button" className="secondary-button model-refresh" disabled={loading || saving || modelsRefreshing} onClick={() => void refreshModelCatalog()}>{modelsRefreshing ? <LoaderCircle size={13} className="model-refresh-spin" /> : <RefreshCw size={13} />}{modelsRefreshing ? "Refreshing" : "Refresh models"}</button><label><Search size={13} /><input aria-label="Search models" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /></label></div>
               <div className="model-preferences-list">{groupedModels.map(([providerName, providerModels]) => <div className="model-provider-group" key={providerName}><div className="model-provider-heading"><strong>{providerName}</strong><span>{providerModels.filter((model) => model.enabled).length} selected</span></div>{providerModels.map((model) => { const isDefault = model.provider === modelPreferences?.defaultProvider && model.id === modelPreferences.defaultModel; return <div className={`model-preference-row ${model.enabled ? "enabled" : ""}`} key={`${model.provider}/${model.id}`}><button type="button" className="model-visibility" role="checkbox" aria-checked={model.enabled} aria-label={`${model.enabled ? "Hide" : "Show"} ${model.name || model.id} in model menus`} disabled={saving || modelsRefreshing} onClick={() => toggleModel(model.provider, model.id)} /><div><strong>{model.name || model.id}</strong><small>{model.provider}/{model.id} · {model.contextWindow.toLocaleString()} context{model.reasoning ? " · reasoning" : ""}</small></div><button type="button" className={`model-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? `${model.name || model.id} is the default model` : `Use ${model.name || model.id} as default`} aria-pressed={isDefault} disabled={saving || modelsRefreshing} onClick={() => selectDefaultModel(model.provider, model.id)}><Star size={14} fill={isDefault ? "currentColor" : "none"} /></button></div>; })}</div>)}{groupedModels.length === 0 && <div className="model-preferences-empty">{modelPreferences?.models.length ? "No models match this search." : global.providers.some((provider) => provider.configured) ? "Click Refresh models to load models." : "Connect a Provider to choose models."}</div>}</div>
             </div>
+          </section>
+          <section className="settings-section">
+            <div className="settings-section-title"><Layers size={17} /><div><h3>Model presets</h3><p>Named sets of model tiers. A Session picks a preset, and the Agent picks a tier for every subagent task; the tier sets the child Session model and thinking level.</p></div></div>
+            <ModelPresetEditor presets={global.modelPresets} models={modelPreferences?.models || []} disabled={saving || modelsRefreshing} onSave={saveModelPresets} />
           </section>
           <section className="settings-section">
             <div className="settings-section-title"><Timer size={17} /><div><h3>Prompt cache retention</h3><p>How long a provider keeps the prompt cache entry that each model request writes.</p></div></div>

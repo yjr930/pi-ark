@@ -85,7 +85,8 @@ docs/               产品、架构、使用和集成文档
 | Compact statistics | `apps/server/src/compaction-stats.ts` | 按压缩时的 projection 估算上下文组成，并关联压缩耗时 |
 | Session reader | `apps/server/src/session-reader.ts` | Workspace 摘要、Session 分页、Message 定位、前后文和长内容续读 |
 | Pi-Ark link tool | `apps/server/src/agent-tools/read-pi-ark-link.ts` | `read_pi_ark_link` 的参数、输出 schema、说明和执行入口 |
-| Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数与进度回调 |
+| Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数、档位菜单与进度回调 |
+| Model presets | `apps/server/src/model-presets.ts` | 模型预设与档位的归一化、校验、内置默认预设和档位解析 |
 | Question tool | `apps/server/src/agent-tools/question.ts` | `question` 与 `question_background` 的参数结构、说明和返回值 |
 | Question state | `apps/server/src/questions.ts` | 问题参数规范化、答案解析、状态推导与回答文本 |
 | Tool approval | `apps/server/src/tool-approvals.ts`、`approval-settings.ts`、`agent-tools/tool-approval.ts` | 删除命令识别、审批模式与文本、全局/Workspace 配置解析、`tool_call` 拦截与审批请求类型 |
@@ -285,9 +286,11 @@ Memory 与短索引均启用时，`context_with_system` 把上限为 8 条、2 K
 
 普通 Session 通过 `subagent` 工具委派任务。输入为 `tasks` 数组，每个任务包含 `title`、`task`、`expectedResult`，以及可选的 `sessionId` 和 `references`（`link`、`purpose` 和可选的 `leafEntryId`）。省略 `sessionId` 时创建子 Session，提供 `sessionId` 时继续当前父 Session 在当前 Workspace 中已有的子 Session。新建子 Session 时应当不写 `sessionId` 属性，`none`、`__new__` 这类占位值会被拒绝并返回提示。工具结果返回每个任务的 `sessionId`，供后续委派使用。一次委派支持 1–8 个任务，每个父 Session 最多同时执行 4 个任务，服务实例最多同时执行 8 个任务。
 
-`SubagentService` 使用进程内 SDK 为每个任务创建独立的持久化 Session，并复用 `AgentService` 的 runtime registry。创建与恢复使用相同的进行中 Promise，网页打开子 Session 时复用同一个 runtime。子 Session 继承父 Session 当次委派的配置（模型、thinking level 和 Global system prompt append），并追加任务角色说明。子 Session 使用独立的消息上下文，Workspace 文件目录由父子 Session 共享。父子 Session 在新建和恢复时统一启用文件工具（`read`、`bash`、`edit` 和 `write`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent`，子 Session 的后续委派由父 Session 组织。再次委派复用已有的 runtime 与上下文，并沿用子 Session 自身的配置；每轮委派创建独立 run，历史的来源与结果链接继续保留。异步打开 Session 之前预留执行 control，校验目标的父子归属与活动状态；同一子 Session 的新轮次在旧轮次的清理之后继续保留自己的 control。对于已有委派记录且尚待 SDK 写出首条 assistant message 的子 Session，网页按需创建对应的 runtime，后续任务执行复用该 runtime。
+`SubagentService` 使用进程内 SDK 为每个任务创建独立的持久化 Session，并复用 `AgentService` 的 runtime registry。创建与恢复使用相同的进行中 Promise，网页打开子 Session 时复用同一个 runtime。每个委派任务必须指定模型档位（tier），`subagent` 的工具描述与参数列出父 Session 所属预设的可选档位及其描述文字；服务端按档位解析子 Session 的模型与 thinking level，档位模型为「与主会话相同」时沿用父 Session 当前的模型与 thinking level。Global system prompt append 从父 Session 继承，并追加任务角色说明。子 Session 使用独立的消息上下文，Workspace 文件目录由父子 Session 共享。父子 Session 在新建和恢复时统一启用文件工具（`read`、`bash`、`edit` 和 `write`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent`，子 Session 的后续委派由父 Session 组织。再次委派复用已有的 runtime 与上下文，并按本轮档位切换该子 Session 的模型与 thinking level，Global system prompt append 沿用该子 Session 已有配置；每轮委派创建独立 run，历史的来源与结果链接继续保留。异步打开 Session 之前预留执行 control，校验目标的父子归属与活动状态；同一子 Session 的新轮次在旧轮次的清理之后继续保留自己的 control。对于已有委派记录且尚待 SDK 写出首条 assistant message 的子 Session，网页按需创建对应的 runtime，后续任务执行复用该 runtime。
 
-委派记录保存到 `<workspace>/.pi-ark/subagent-runs/<run-id>.json`，包括父子关系、配置快照、工具调用标识、状态、引用、结果 entry、结果摘录与本轮用量。任务的可选 `configuration` 保存再次委派时的 model、thinking level、tools 与 system prompt append；恢复时优先使用该任务的配置，历史记录回退到 run 的配置。任务的可选 `updatedAt` 在 queued、running、工具活动、完成消息、任务结束与中断恢复时更新；历史记录由 Web 依次使用 finishedAt、startedAt 与 run.createdAt 展示更新时间。记录按目标文件串行写入，使用临时文件与 rename 完成替换。相同父 Session 的相同 tool call 复用已有记录。子 Session 的消息继续使用原生 JSONL，并追加 `pi-ark.subagent-origin` custom entry。配置快照中的 `tools` 字段作为当次委派的记录保留；恢复时的文件工具由统一启用的工具列表提供。
+委派记录保存到 `<workspace>/.pi-ark/subagent-runs/<run-id>.json`，包括父子关系、配置快照、工具调用标识、状态、引用、结果 entry、结果摘录与本轮用量。任务的 `configuration` 保存该轮解析出的 model、thinking level、tools、system prompt append 与档位（`tier.presetId`、`tier.presetName`、`tier.tierName`）；run 记录首个任务的 model 与 thinking level，并保存 `preset`。恢复时优先使用该任务的配置，历史记录回退到 run 的配置。任务的可选 `updatedAt` 在 queued、running、工具活动、完成消息、任务结束与中断恢复时更新；历史记录由 Web 依次使用 finishedAt、startedAt 与 run.createdAt 展示更新时间。记录按目标文件串行写入，使用临时文件与 rename 完成替换。相同父 Session 的相同 tool call 复用已有记录。子 Session 的消息继续使用原生 JSONL，并追加 `pi-ark.subagent-origin` custom entry。配置快照中的 `tools` 字段作为当次委派的记录保留；恢复时的文件工具由统一启用的工具列表提供。
+
+模型预设由 `apps/server/src/model-presets.ts` 归一化与校验，保存在 `preferences.modelPresets`，包含 `defaultPresetId` 与 `presets`。每个预设包含 `id`、`name` 和 `tiers`；每个档位包含 `id`、`name`、`description`、`model` 与 `thinkingLevel`。`model` 为 `{ provider, id }` 或 `null`，`null` 表示与主会话相同，此时档位不保存 `thinkingLevel`，解析时沿用父 Session 的模型与 thinking level；指定模型的档位必须保存 `thinkingLevel`，解析时用该模型支持的等级校正。没有预设的安装读入内置预设 `inherit`，它只有一个同名档位。Session 选择的预设保存在 `<workspace>/.pi-ark/sessions-meta.json` 的 `modelPreset` 字段，与 cache retention 一样在打开 Session 时载入内存供 snapshot 同步读取；删除 Session 时清除，fork 复制来源 Session 的选择。档位名匹配不区分大小写；未知档位、未知预设和缺少档位参数分别回退到全局默认预设或返回可用档位清单。
 
 状态包括 `queued`、`running`、`completed`、`failed`、`cancelled` 和 `interrupted`。浏览器断开后任务继续执行；父 Session 的 Stop 会停止本次仍在等待的子任务；子任务的 Stop 操作针对该任务。服务加载已有记录时，将遗留的 `queued` 与 `running` 改为 `interrupted`，用户可以再次委派任务。删除操作保留委派记录，并标记父或子 Session 已删除。
 
@@ -505,7 +508,7 @@ AgentSession 通过 `createAgentSession({ modelRuntime: settings.modelRuntime })
 
 Global settings 分布在以下文件：
 
-- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
+- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认、模型预设和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
 - Enabled models、default provider/model/thinking、queue modes、compaction 和 retry：`PI_ARK_AGENT_DIR/settings.json`。
 - Credentials：`PI_ARK_AGENT_DIR/auth.json`。
 - Custom models：`PI_ARK_AGENT_DIR/models.json`。
@@ -634,7 +637,7 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
 }
 ```
 
-缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.modelPresets` 保存模型预设（`defaultPresetId` 与 `presets`），`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
 
 ### Settings 的页面缓存
 
@@ -801,6 +804,7 @@ interface TerminalInfo {
 | PUT | `/api/settings/agent-defaults` | 立即保存 message queue、compaction 和 retry defaults |
 | GET | `/api/settings/models` | Provider catalog model list |
 | GET/PUT | `/api/settings/model-preferences` | 已认证 Provider 的模型清单、checkbox、default 和 thinking level |
+| PUT | `/api/settings/model-presets` | Body 为 `{ defaultPresetId, presets }`，校验档位模型属于已勾选模型、档位配置的 thinking level 受该模型支持，保存后重载空闲 Session 并返回保存的预设 |
 | POST | `/api/settings/models/refresh` | 重新读取 `models.json` 并刷新 Provider 目录，返回 `{ preferences, added, errors }` |
 | POST | `/api/settings/providers/:providerId/api-key` | 保存指定 Provider 的 API key |
 | DELETE | `/api/settings/providers/:providerId/credential` | 删除指定 Provider 的保存 credential |
@@ -886,10 +890,11 @@ Browser commands：
 - `set-model`
 - `set-thinking-level`
 - `set-cache-retention`，`value` 为 `short` 或 `long`，写入该 Session 的 metadata 并影响后续模型请求
+- `set-model-preset`，`presetId` 为预设 ID 或空字符串（空字符串清除覆盖并回到全局默认预设），写入该 Session 的 metadata；空闲时重建 runtime 以刷新 `subagent` 的档位菜单
 
 Server messages：
 
-- `snapshot`，其中 messages 包含 `messageId`，Session state 包含 `messageNumberOffset`、`messageSliceOffset`（完整 snapshot 省略该字段）、`totalDisplayMessages`、`targetMessageId`、`hasEarlierMessages` 和 `queueRevision`
+- `snapshot`，其中 messages 包含 `messageId`，Session state 包含 `messageNumberOffset`、`messageSliceOffset`（完整 snapshot 省略该字段）、`totalDisplayMessages`、`targetMessageId`、`hasEarlierMessages`、`queueRevision` 和 `modelPresetId`（`null` 表示使用全局默认预设）
 - `subagent-state`，其中 `subagents` 包含委派记录、来源与受管状态
 - `queue-state`，其中包含 Queue items、`queueRevision` 和可选的 `confirmedOperationId`
 - `agent-event`

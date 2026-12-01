@@ -6,6 +6,7 @@ import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-age
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { SubagentConfiguration } from "../apps/server/src/subagents.ts";
 import type { SubagentRun } from "../apps/server/src/subagent-types.ts";
+import type { ModelPresetSettings } from "../apps/server/src/model-presets.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-subagents-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -18,13 +19,32 @@ const { SubagentStore } = await import("../apps/server/src/subagent-store.ts");
 const { SessionReader } = await import("../apps/server/src/session-reader.ts");
 const { buildSessionDisplayMessages } = await import("../apps/server/src/session-display.ts");
 const model: Model<"openai-completions"> = { provider: "openai", id: "subagent-fixture", name: "Subagent fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 10000 };
+const tierModel: Model<"openai-completions"> = { ...model, id: "subagent-tier-model", name: "Subagent tier fixture", reasoning: true };
+const presets: ModelPresetSettings = { defaultPresetId: "inherit", presets: [{ id: "inherit", name: "Inherit main Session", tiers: [{ id: "inherit", name: "inherit", description: "Use the main Session model and thinking level." }, { id: "deep", name: "deep", description: "Use the tier model with high thinking.", model: { provider: tierModel.provider, id: tierModel.id }, thinkingLevel: "high" }] }] };
 const usage = { input: 12, output: 7, cacheRead: 3, cacheWrite: 0, totalTokens: 22, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-const taskInput = (title: string) => ({ title, task: `Read the parent request and report the result for ${title}.`, expectedResult: `A self-contained report for ${title}.` });
+const taskInput = (title: string) => ({ title, task: `Read the parent request and report the result for ${title}.`, expectedResult: `A self-contained report for ${title}.`, tier: "inherit" });
 async function waitFor(predicate: () => boolean, description: string) {
   const deadline = Date.now() + 15000;
   while (!predicate()) { if (Date.now() > deadline) throw new Error(`Timed out: ${description}`); await new Promise((resolve) => setTimeout(resolve, 10)); }
 }
-const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
+const modelsByReference = new Map([[`${model.provider}/${model.id}`, model], [`${tierModel.provider}/${tierModel.id}`, tierModel]]);
+const settings = {
+  getSessionModelConfiguration: async () => ({ model, scopedModels: [] }),
+  getModelContextWindow: () => model.contextWindow,
+  resolveModel: async (provider: string, id: string) => {
+    const selected = modelsByReference.get(`${provider}/${id}`);
+    if (!selected) throw new Error("Model is not enabled or available");
+    return selected;
+  },
+  getModelPresets: async () => presets,
+  resolveModelTier: async ({ presetId, tierName, parentModel, parentThinkingLevel }: { presetId?: string; tierName?: string; parentModel: Model<"openai-completions">; parentThinkingLevel: string }) => {
+    const preset = presets.presets.find((candidate) => candidate.id === presetId) || presets.presets.find((candidate) => candidate.id === presets.defaultPresetId)!;
+    const tier = preset.tiers.find((candidate) => candidate.name === tierName);
+    if (!tier) throw new Error(`Unknown model tier. Use one of: ${preset.tiers.map((candidate) => candidate.name).join(", ")}`);
+    const selected = tier.model ? modelsByReference.get(`${tier.model.provider}/${tier.model.id}`)! : parentModel;
+    return { preset, tier, model: selected, thinkingLevel: tier.thinkingLevel || parentThinkingLevel };
+  },
+};
 const registry = new WorkspaceService([workspace]);
 const agents = new AgentService(settings as never, registry);
 const internal = agents as unknown as { handles: Map<string, { session: AgentSession }>; getOrOpen(workspace: typeof workspace, sessionId: string): Promise<{ session: AgentSession }> };
@@ -103,11 +123,14 @@ try {
   await mkdir(process.env.PI_ARK_AGENT_DIR!, { recursive: true }); await mkdir(workspace.path);
   await writeFile(join(process.env.PI_ARK_HOME!, "config.json"), JSON.stringify({ tls: { keyPath: "/tmp/key", certPath: "/tmp/cert" }, auth: { username: "check", passwordHash: "check" }, workspaces: [workspace], preferences: { agent: { tools: ["read"], systemPrompt: { append: configuration.systemPromptAppend } } } }));
   await writeFile(join(process.env.PI_ARK_AGENT_DIR!, "settings.json"), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false } }));
-  await writeFile(join(process.env.PI_ARK_AGENT_DIR!, "models.json"), JSON.stringify({ providers: { openai: { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture-key", models: [model] } } }));
+  await writeFile(join(process.env.PI_ARK_AGENT_DIR!, "models.json"), JSON.stringify({ providers: { openai: { baseUrl: model.baseUrl, api: model.api, apiKey: "local-fixture-key", models: [model, tierModel] } } }));
   const parent = await agents.create(workspace);
+  await agents.setModelPreset(workspace, parent.id, "inherit");
+  await assert.rejects(agents.setModelPreset(workspace, parent.id, "missing"), /Unknown model preset/);
   const parentSession = session(parent.id);
   parentSession.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "Parent request: inspect independently." }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }], timestamp: Date.now() });
   const disconnect = await agents.connect(workspace, parent.id, socket as never);
+  assert.equal(socketMessages.some((payload) => payload.type === "snapshot" && payload.session.modelPresetId === "inherit"), true, "the snapshot reports the Session model preset");
   const inputs = Array.from({ length: 6 }, (_, index) => ({ ...taskInput(`parallel-${index}`), ...(index === 0 ? { references: [{ link: `pi-ark://workspace/${workspace.id}/session/${parent.id}/message/${buildSessionDisplayMessages(parentSession.sessionManager).at(-1)!.messageId}`, purpose: "Explicitly reference the same source image" }] } : {}) }));
   const operation = agents.subagents.run(workspace, parentSession, configuration, "parallel", inputs);
   assert.equal(agents.subagents.run(workspace, parentSession, configuration, "parallel", inputs), operation);
@@ -132,6 +155,7 @@ try {
   assert.equal(session(child.sessionId).getActiveToolNames().includes("subagent"), false);
   await assert.rejects(agents.prompt(workspace, child.sessionId, "interfere"), /managed by its parent/);
   await assert.rejects(agents.setThinkingLevel(workspace, child.sessionId, "off"), /managed by its parent/);
+  await assert.rejects(agents.setModelPreset(workspace, child.sessionId, "inherit"), /chosen in the parent Session/);
   const [openedA, openedB] = await Promise.all([internal.getOrOpen(workspace, child.sessionId), internal.getOrOpen(workspace, child.sessionId)]);
   assert.equal(openedA.session, openedB.session);
   disconnect();
@@ -176,7 +200,7 @@ try {
   const disconnectSibling = await agents.connect(workspace, completed.tasks[1].sessionId, siblingSocket as never);
   const progress: SubagentRun[] = [];
   const changedParentConfiguration = { ...configuration, model: { ...model, id: "different-parent-model" }, tools: ["read_pi_ark_link"], systemPromptAppend: "Different parent instructions" };
-  const repeatInput = { ...taskInput("repeat-child"), sessionId: first.sessionId };
+  const repeatInput = { ...taskInput("repeat-child"), sessionId: first.sessionId, tier: "deep" };
   await assert.rejects(agents.subagents.run(workspace, parentSession, configuration, "duplicate-target", [repeatInput, repeatInput]), /same child Session twice/);
   await assert.rejects(agents.subagents.run(workspace, parentSession, configuration, "unknown-target", [{ ...repeatInput, sessionId: crypto.randomUUID() }]), /omit sessionId to create a new child Session/);
   await assert.rejects(agents.subagents.run(workspace, parentSession, configuration, "placeholder-target", [{ ...repeatInput, sessionId: "none" }]), /Unknown child Session "none"; omit sessionId to create a new child Session/);
@@ -194,11 +218,12 @@ try {
   assert.equal(latestState.runs.length, 0);
   assert.match(seenContexts.get("repeat-child")!, /Result for parallel-0/);
   assert.match(seenContexts.get("repeat-child")!, /Read the parent request and report the result for repeat-child/);
-  assert.equal(seenModels.get("repeat-child"), model.id);
+  assert.equal(seenModels.get("repeat-child"), tierModel.id);
+  assert.equal(originalRuntime.thinkingLevel, "high");
   assert.deepEqual(originalRuntime.getActiveToolNames().sort(), preservedChildTools.slice().sort());
   assert.match(originalRuntime.systemPrompt, /Shared subagent fixture instructions/);
   assert.equal(originalRuntime.systemPrompt.includes("Different parent instructions"), false);
-  assert.deepEqual(runFor(parent.id, "repeat-child").tasks[0].configuration, { model: { provider: model.provider, id: model.id }, thinkingLevel: configuration.thinkingLevel, tools: originalRuntime.getActiveToolNames(), systemPromptAppend: configuration.systemPromptAppend });
+  assert.deepEqual(runFor(parent.id, "repeat-child").tasks[0].configuration, { model: { provider: tierModel.provider, id: tierModel.id }, thinkingLevel: "high", tools: originalRuntime.getActiveToolNames(), systemPromptAppend: configuration.systemPromptAppend, tier: { presetId: "inherit", presetName: "Inherit main Session", tierName: "deep" } });
   assert.equal(progress[0].tasks[0].state, "queued");
   assert.ok(progress[0].tasks[0].updatedAt! > originalFirst.updatedAt!);
   assert.equal(siblingMessages.some((payload) => payload.type === "subagent-state" && payload.subagents.parentRuns.length === 2 && payload.subagents.parentRuns.some((run: SubagentRun) => run.toolCallId === "repeat-child" && run.tasks[0].state === "queued")), true);
@@ -269,11 +294,13 @@ try {
   assert.equal((await cancelled).tasks[0].state, "cancelled");
 
   const registered = parentSession.agent.state.tools.find((tool) => tool.name === "subagent")!;
-  const longOperation = registered.execute("tool-long", { tasks: [taskInput("long-result")] });
+  const longOperation = registered.execute("tool-long", { tasks: [{ ...taskInput("long-result"), tier: "deep" }] });
   await waitFor(() => gates.has("long-result"), "registered subagent tool"); releaseAll();
   const toolResult = await longOperation;
   const longRun = runFor(parent.id, "tool-long");
   assert.equal(longRun.tasks[0].truncated, true);
+  assert.equal(longRun.tasks[0].configuration?.model.id, tierModel.id);
+  assert.equal(session(longRun.tasks[0].sessionId).thinkingLevel, "high");
   assert.ok(Buffer.byteLength(longRun.tasks[0].result!) <= 4096);
   assert.ok((await reader.read({ link: longRun.tasks[0].resultLink! })).messages![0].content.length > longRun.tasks[0].result!.length);
   assert.equal(toolResult.content[0].type, "text");

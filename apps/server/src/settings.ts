@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import { ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type ScopedModel } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type AgentSession, type ScopedModel } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { loadConfig, piArkAgentDir } from "./config.js";
+import { loadConfig, loadGlobalPreferences, piArkAgentDir, saveModelPresetSettings } from "./config.js";
+import { resolveModelPreset, resolveModelPresetTier, validateModelPresetSettings, type ModelPreset, type ModelPresetSettings, type ModelPresetTier, type PresetThinkingLevel } from "./model-presets.js";
 import { applyCacheRetention, cacheRetention } from "./cache-retention.js";
 import type { AuthFlowInteraction } from "./auth-flows.js";
 import { createProviderPluginConfig, loadProviderInstances, loadProviderPlugins, providerInstanceStatePath, providerPluginDir, providerPluginSignature, saveProviderInstances, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
@@ -216,6 +217,35 @@ export class SettingsService {
       input: model.input,
       thinkingLevels: getSupportedThinkingLevels(model),
     }));
+  }
+
+  /** Validates tier models against the enabled model list, then stores the preset list. */
+  async saveModelPresets(input: unknown): Promise<ModelPresetSettings> {
+    const presets = validateModelPresetSettings(input);
+    const scope = await this.getModelScope();
+    const enabled = new Map(scope.enabled.map((model) => [`${model.provider}/${model.id}`, model]));
+    for (const preset of presets.presets) for (const tier of preset.tiers) {
+      if (!tier.model) continue;
+      const model = enabled.get(`${tier.model.provider}/${tier.model.id}`);
+      if (!model) throw Object.assign(new Error(`Tier "${tier.name}" in model preset "${preset.name}" uses a model that is not enabled`), { statusCode: 400 });
+      if (!tier.thinkingLevel || !getSupportedThinkingLevels(model).includes(tier.thinkingLevel)) throw Object.assign(new Error(`Tier "${tier.name}" in model preset "${preset.name}" uses a thinking level that the model does not support`), { statusCode: 400 });
+    }
+    return saveModelPresetSettings(presets);
+  }
+
+  /** Reads the global preset list, used for the Session selector and for delegation menus. */
+  async getModelPresets(): Promise<ModelPresetSettings> {
+    return (await loadGlobalPreferences()).modelPresets;
+  }
+
+  /** Resolves a delegation tier to the model and thinking level a child Session runs with. */
+  async resolveModelTier(input: { presetId?: string; tierName?: string; parentModel: NonNullable<AgentSession["model"]>; parentThinkingLevel: ModelThinkingLevel }): Promise<{ preset: ModelPreset; tier: ModelPresetTier; model: NonNullable<AgentSession["model"]>; thinkingLevel: PresetThinkingLevel }> {
+    const presets = await this.getModelPresets();
+    const preset = resolveModelPreset(presets, input.presetId);
+    const tier = resolveModelPresetTier(preset, input.tierName);
+    const model = tier.model ? await this.resolveModel(tier.model.provider, tier.model.id) : input.parentModel;
+    const thinkingLevel = clampThinkingLevel(model, tier.thinkingLevel ?? input.parentThinkingLevel) as PresetThinkingLevel;
+    return { preset, tier, model, thinkingLevel };
   }
 
   async getModelPreferences() {

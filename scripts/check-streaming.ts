@@ -6,6 +6,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Model } 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { applyAssistantUpdate, mergeAgentSnapshot, type AssistantUpdate } from "../apps/web/src/streaming.ts";
 import type { AgentMessage, AgentSnapshot } from "../apps/web/src/types.ts";
+import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-streaming-"));
 const workspace = { id: "streaming", name: "Streaming checks", path: join(directory, "workspace") };
@@ -29,7 +30,7 @@ async function waitFor(predicate: () => boolean, description: string) {
   while (!predicate()) { if (Date.now() > deadline) throw new Error(`Timed out: ${description}`); await new Promise((resolve) => setTimeout(resolve, 10)); }
 }
 
-const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
+const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model, getModelPresets: async () => defaultModelPresetSettings() };
 const agents = new AgentService(settings as never, new WorkspaceService([workspace]));
 const internal = agents as unknown as { handles: Map<string, { session: AgentSession }> };
 

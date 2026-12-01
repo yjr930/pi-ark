@@ -4,7 +4,7 @@ import { parseCacheRetention, type CacheRetentionValue } from "./cache-retention
 import { ensureWorkspaceState, type WorkspaceDefinition } from "./config.js";
 
 export interface SessionGroup { id: string; name: string }
-export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; updatedAt: string }
+export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; modelPreset?: string; updatedAt: string }
 interface SessionMetadataStore { version: 2; groups: SessionGroup[]; sessions: Record<string, SessionMetadata> }
 const writeQueues = new Map<string, Promise<unknown>>();
 
@@ -14,7 +14,7 @@ function metadataPath(workspace: WorkspaceDefinition): string {
 
 function normalizeMetadata(value: Partial<SessionMetadata> | undefined): SessionMetadata {
   const retention = parseCacheRetention(value?.cacheRetention);
-  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
+  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), ...(typeof value?.modelPreset === "string" && value.modelPreset ? { modelPreset: value.modelPreset } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
 }
 
 async function readStore(workspace: WorkspaceDefinition): Promise<SessionMetadataStore> {
@@ -54,11 +54,12 @@ export async function getSessionMetadata(workspace: WorkspaceDefinition): Promis
   return (await readStore(workspace)).sessions;
 }
 
-export async function setSessionMetadata(workspace: WorkspaceDefinition, sessionId: string, patch: Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention">>): Promise<SessionMetadata> {
+export async function setSessionMetadata(workspace: WorkspaceDefinition, sessionId: string, patch: Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention" | "modelPreset">>): Promise<SessionMetadata> {
   return updateStore(workspace, (store) => {
     const previous = normalizeMetadata(store.sessions[sessionId]);
     const metadata = { ...previous, ...patch, groups: patch.groups ? [...new Set(patch.groups)] : previous.groups, updatedAt: new Date().toISOString() };
     if (!metadata.cacheRetention) delete metadata.cacheRetention;
+    if (!metadata.modelPreset) delete metadata.modelPreset;
     store.sessions[sessionId] = metadata;
     return metadata;
   });

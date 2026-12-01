@@ -368,6 +368,18 @@ Composer 底部提供 model 与 thinking 选择器，选择器直接显示当前
 
 这里的选择只更新当前 Session。新 Session 使用 Settings → Global → Provider and model 中带星标的 default model。
 
+### 配置 subagent 的模型预设
+
+在 Settings → Models & providers 的 Model presets 卡片中配置预设。每个预设是一组档位，Agent 委派 subagent 任务时为每个任务选择一个档位，档位决定子 Session 的模型与 thinking level。
+
+1. 在 Default preset 中选择新 Session 默认使用的预设。
+2. 在每个预设中填写档位名与描述文字。描述文字写给 Agent 看，说明什么任务适合这个档位。
+3. 为档位选择模型。选择 Same as main Session 时，该档位沿用主会话的模型与 thinking level；选择具体模型后，必须为该档位选择一个 thinking level。
+4. 需要更多选择时点击 Add tier；需要更多组合时点击 Add preset。
+5. 点击 Save presets。保存后，已经打开的空闲 Session 会刷新 `subagent` 的档位菜单。
+
+在 Session information 面板的 Model preset 行选择当前 Session 使用的预设；选择 Global default 时跟随 Default preset。Session 运行中与打开历史分支时不能修改。
+
 ### 添加附件
 
 点击回形针按钮选择文件，或将剪贴板图片粘贴到 composer。
@@ -512,7 +524,7 @@ Agent 委派后，父 Session 的状态左侧显示 subagent 的分支 logo 与 
 
 子 Session 始终隐藏输入框，任务输入由 Parent Agent 委派。子会话中的角色名称显示为 `Parent Agent` 与 `SubAgent`，其中包括消息 header、顶部的 sticky header 与消息信息栏；配色与头像沿用原有样式。普通会话继续显示 `User` 与 `AI`。侧栏的 Session 列表展示普通 Session，subagent 通过状态栏的列表进入。
 
-父 Session 自带 `subagent`，子 Session 的后续委派由父 Session 组织。任务使用独立的会话上下文，并共享 Workspace 文件。并行修改任务应明确各任务负责的文件，父 Session 负责组织共同文件的修改与后续交付。再次委派时，Agent 在 `subagent` 的任务参数中提供已有的 `sessionId`，子 Session 沿用自身配置。工具结果保留每轮任务的结果摘录、用量与结果消息链接，父 Session 的 Session information 保留自身的用量。
+父 Session 自带 `subagent`，子 Session 的后续委派由父 Session 组织。任务使用独立的会话上下文，并共享 Workspace 文件。并行修改任务应明确各任务负责的文件，父 Session 负责组织共同文件的修改与后续交付。`subagent` 的每个任务需要一个档位，Agent 按 Session 所用预设的档位描述选择；档位写错时工具返回该预设的可用档位。再次委派时，Agent 在 `subagent` 的任务参数中提供已有的 `sessionId` 与本轮档位，子 Session 按该档位切换模型与 thinking level。工具结果保留每轮任务的结果摘录、用量与结果消息链接，父 Session 的 Session information 保留自身的用量。
 
 任务结果与来源链接会保留当时的分支参数 `leafEntryId`。打开后，页面显示 Historical conversation branch，点击 Open current conversation 可以切换到当前对话。父 Session 或子 Session 后续发生 Rollback 时，这些历史链接继续指向原来的消息。
 

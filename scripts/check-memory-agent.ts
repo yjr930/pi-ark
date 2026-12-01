@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import Fastify from "fastify";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getCurrentSystemPrompt, getCurrentTools, type AssistantMessage, type Model, type ToolCall } from "@earendil-works/pi-ai";
+import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
 
 const temp = resolve(".tmp");
 await mkdir(temp, { recursive: true });
@@ -27,7 +28,7 @@ const ensureStore = async (registration: typeof workspace) => {
   return workspaces.ensureMemoryStore(current.id, async () => {});
 };
 const model: Model<"openai-completions"> = { provider: "openai", id: "memory-fixture", name: "Memory fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 10000 };
-const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
+const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model, getModelPresets: async () => defaultModelPresetSettings() };
 const agents = new AgentService(settings as never, workspaces, memory, ensureStore);
 const app = Fastify({ logger: false });
 registerMemoryRoutes(app, { memory, workspaces, ensureStore, loadDefaults: loadMemoryDefaults, saveDefaults: saveMemoryDefaults, sourceStatus: (workspace, source) => agents.memorySourceStatus(workspace, source) });

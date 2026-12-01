@@ -1,8 +1,9 @@
 export type SubagentTaskState = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
 export interface SubagentReference { link: string; purpose: string; leafEntryId?: string }
-export interface SubagentTaskInput { sessionId?: string; title: string; task: string; expectedResult: string; references?: SubagentReference[] }
+export interface SubagentTierSelection { presetId: string; presetName: string; tierName: string }
+export interface SubagentTaskInput { sessionId?: string; title: string; task: string; expectedResult: string; tier?: string; references?: SubagentReference[] }
 export interface SubagentUsage { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
-export interface SubagentConfigurationSnapshot { model: { provider: string; id: string }; thinkingLevel: string; tools: string[]; systemPromptAppend: string }
+export interface SubagentConfigurationSnapshot { model: { provider: string; id: string }; thinkingLevel: string; tools: string[]; systemPromptAppend: string; tier?: SubagentTierSelection }
 export interface SubagentTask extends SubagentTaskInput {
   sessionId: string;
   sessionLink: string;
@@ -36,6 +37,7 @@ export interface SubagentRun {
   thinkingLevel: string;
   tools: string[];
   systemPromptAppend: string;
+  preset?: { id: string; name: string };
   tasks: SubagentTask[];
 }
 export interface SubagentOrigin { runId: string; parentSessionId: string; parentLink: string; parentLeafEntryId?: string; parentDeleted?: boolean; title: string; state: SubagentTaskState }

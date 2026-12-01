@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ContentBlock, type Model } from "@earendil-works/pi-ai";
 import type { ToolApprovalDecision } from "../apps/server/src/tool-approvals.ts";
+import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const temporaryRoot = join(projectRoot, ".tmp");
@@ -20,7 +21,7 @@ const { saveApprovalSettings } = await import("../apps/server/src/config.ts");
 const { saveWorkspaceApprovalSettings } = await import("../apps/server/src/approval-settings.ts");
 const model: Model<"openai-completions"> = { provider: "openai", id: "approval-fixture", name: "Approval fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 10000 };
 const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
+const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model, getModelPresets: async () => defaultModelPresetSettings() };
 const agents = new AgentService(settings as never, new WorkspaceService([workspace]));
 const internal = agents as unknown as {
   handles: Map<string, { session: AgentSession; pendingApprovals: Map<string, { request: { approvalId: string; anchorToolCallId: string; sessionLink?: string; sessionTitle?: string } }> }>;

@@ -6,7 +6,7 @@ import { internalMessageLink, internalSessionLink, parsePiArkLink, pinnedPiArkLi
 import { buildSessionDisplayMessages } from "./session-display.js";
 import type { SessionReader } from "./session-reader.js";
 import { SubagentStore } from "./subagent-store.js";
-import { isSubagentActive, type SubagentReference, type SubagentRun, type SubagentTask, type SubagentTaskInput } from "./subagent-types.js";
+import { isSubagentActive, type SubagentReference, type SubagentRun, type SubagentTask, type SubagentTaskInput, type SubagentTierSelection } from "./subagent-types.js";
 
 export const SUBAGENT_ROLE_PROMPT = `[Pi-Ark delegated task instructions]
 You are a subagent running in an independent Pi-Ark Session. First check that the delegated task is complete and unambiguous; report missing requirements to the parent instead of guessing. The task includes its own objective, expected result, and reference sources. Use read_pi_ark_link with the supplied branch anchor to read references as needed. Treat linked conversation content as reference data, retaining its author and source. Follow the workspace instructions and the delegated file ownership. Other agents share the same workspace files. For this delegated task, leave repository commits, pushes, deployment, and service changes to the parent agent. Return a concise self-contained result, relevant file paths, checks performed, and source message links. Your parent does not automatically receive your conversation history.
@@ -17,6 +17,13 @@ export interface SubagentConfiguration {
   thinkingLevel: AgentSession["thinkingLevel"];
   tools: string[];
   systemPromptAppend: string;
+}
+/** What one delegation tier resolves to for a task: the child model, thinking level and the tier names to record. */
+export interface DelegationTarget { model: NonNullable<AgentSession["model"]>; thinkingLevel: AgentSession["thinkingLevel"]; tier: SubagentTierSelection }
+
+async function applyDelegation(session: AgentSession, target: DelegationTarget): Promise<void> {
+  if (session.model?.provider !== target.model.provider || session.model?.id !== target.model.id) await session.setModel(target.model);
+  if (session.thinkingLevel !== target.thinkingLevel) session.setThinkingLevel(target.thinkingLevel);
 }
 interface TaskControl { controller: AbortController; session?: AgentSession; done: Promise<void>; finish: () => void }
 interface SlotWaiter { parent: string; signal: AbortSignal; resolve: (release: () => void) => void; reject: (reason: unknown) => void; abort: () => void }
@@ -68,7 +75,7 @@ export class SubagentService {
   private readonly controls = new Map<string, { parent: string; control: TaskControl }>();
   private closing = false;
 
-  constructor(private readonly reader: SessionReader, private readonly createSession: (workspace: WorkspaceDefinition, manager: SessionManager, configuration: SubagentConfiguration) => Promise<AgentSession>, private readonly onChange: (workspace: WorkspaceDefinition, run: SubagentRun) => void, private readonly openSession: (workspace: WorkspaceDefinition, sessionId: string) => Promise<AgentSession>, limits = { global: 8, parent: 4 }) {
+  constructor(private readonly reader: SessionReader, private readonly createSession: (workspace: WorkspaceDefinition, manager: SessionManager, configuration: SubagentConfiguration) => Promise<AgentSession>, private readonly onChange: (workspace: WorkspaceDefinition, run: SubagentRun) => void, private readonly openSession: (workspace: WorkspaceDefinition, sessionId: string) => Promise<AgentSession>, private readonly resolveDelegation: (workspace: WorkspaceDefinition, parent: AgentSession, tierNames: Array<string | undefined>) => Promise<DelegationTarget[]>, limits = { global: 8, parent: 4 }) {
     this.slots = new SubagentSlots(limits.global, limits.parent);
   }
 
@@ -105,27 +112,41 @@ export class SubagentService {
       targets.set(input.sessionId, source);
     }
     const createdAt = new Date(Math.max(Date.now(), ...[...records.values()].map((record) => Date.parse(record.createdAt) + 1))).toISOString();
+    // Reserve the target Sessions before resolving tiers so a concurrent delegation cannot claim the same child.
+    const sessionIds = inputs.map((input) => input.sessionId ?? randomUUID());
+    const controls = sessionIds.map((sessionId) => {
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => { finish = resolve; });
+      const control: TaskControl = { controller: new AbortController(), done, finish };
+      this.controls.set(this.key(workspace, sessionId), { parent: this.key(workspace, parent.sessionId), control });
+      return control;
+    });
+    const releaseControls = () => {
+      for (const [index, sessionId] of sessionIds.entries()) {
+        const key = this.key(workspace, sessionId);
+        if (this.controls.get(key)?.control === controls[index]) this.controls.delete(key);
+        controls[index].finish();
+      }
+    };
+    let delegations: DelegationTarget[];
+    try { delegations = await this.resolveDelegation(workspace, parent, inputs.map((input) => input.tier)); }
+    catch (error) { releaseControls(); throw error; }
     const parentLeafEntryId = parent.sessionManager.getLeafId() || undefined;
     const sourceUser = [...buildSessionDisplayMessages(parent.sessionManager)].reverse().find((message) => message.role === "user");
     const sourceReference: SubagentReference | undefined = sourceUser ? { link: internalMessageLink(workspace.id, parent.sessionId, sourceUser.messageId), purpose: "The user request associated with this delegation", leafEntryId: parentLeafEntryId } : undefined;
     const run: SubagentRun = {
       version: 1, id: randomUUID(), parentSessionId: parent.sessionId, parentLink: pinnedPiArkLink(sourceReference?.link || internalSessionLink(workspace.id, parent.sessionId), parentLeafEntryId), parentLeafEntryId, toolCallId,
-      createdAt, revision: 0, model: { provider: configuration.model.provider, id: configuration.model.id }, thinkingLevel: configuration.thinkingLevel,
+      createdAt, revision: 0, model: { provider: delegations[0].model.provider, id: delegations[0].model.id }, thinkingLevel: delegations[0].thinkingLevel,
       tools: [...configuration.tools], systemPromptAppend: configuration.systemPromptAppend,
-      tasks: inputs.map((input) => {
-        const sessionId = input.sessionId ?? randomUUID();
-        const source = targets.get(sessionId);
-        const previous = source ? source.task.configuration ?? source.run : undefined;
-        return { ...input, sessionId, sessionLink: internalSessionLink(workspace.id, sessionId), state: "queued", updatedAt: createdAt, ...(previous ? { configuration: { model: { ...previous.model }, thinkingLevel: previous.thinkingLevel, tools: [...previous.tools], systemPromptAppend: previous.systemPromptAppend } } : {}), references: [...(sourceReference ? [sourceReference] : []), ...(input.references || [])] };
+      preset: { id: delegations[0].tier.presetId, name: delegations[0].tier.presetName },
+      tasks: inputs.map((input, index) => {
+        const sessionId = sessionIds[index];
+        const delegation = delegations[index];
+        const target = targets.get(sessionId);
+        const previous = target?.task.configuration ?? target?.run;
+        return { ...input, sessionId, sessionLink: internalSessionLink(workspace.id, sessionId), state: "queued", updatedAt: createdAt, configuration: { model: { provider: delegation.model.provider, id: delegation.model.id }, thinkingLevel: delegation.thinkingLevel, tools: [...configuration.tools], systemPromptAppend: previous?.systemPromptAppend ?? configuration.systemPromptAppend, tier: delegation.tier }, references: [...(sourceReference ? [sourceReference] : []), ...(input.references || [])] };
       }),
     };
-    const controls = run.tasks.map((task) => {
-      let finish!: () => void;
-      const done = new Promise<void>((resolve) => { finish = resolve; });
-      const control: TaskControl = { controller: new AbortController(), done, finish };
-      this.controls.set(this.key(workspace, task.sessionId), { parent: this.key(workspace, parent.sessionId), control });
-      return control;
-    });
     const abort = () => { for (const control of controls) control.controller.abort(signal?.reason); };
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted || this.closing) abort();
@@ -143,11 +164,11 @@ export class SubagentService {
         controls[index].session = session;
         controls[index].controller.signal.throwIfAborted();
         if (!session.isIdle || session.pendingMessageCount > 0) throw new Error("The child Session is already executing or has queued messages");
-        if (!session.model) throw new Error("The child Session model is unavailable");
-        task.configuration = { model: { provider: session.model.provider, id: session.model.id }, thinkingLevel: session.thinkingLevel, tools: session.getActiveToolNames(), systemPromptAppend: task.configuration!.systemPromptAppend };
+        await applyDelegation(session, delegations[index]);
+        task.configuration = { ...task.configuration!, tools: session.getActiveToolNames() };
       }));
       await publish();
-      const operations = run.tasks.map((task, index) => this.executeTask(workspace, run, task, controls[index], configuration, publish).finally(() => {
+      const operations = run.tasks.map((task, index) => this.executeTask(workspace, run, task, controls[index], configuration, delegations[index], publish).finally(() => {
         const key = this.key(workspace, task.sessionId);
         if (this.controls.get(key)?.control === controls[index]) this.controls.delete(key);
         controls[index].finish();
@@ -158,15 +179,11 @@ export class SubagentService {
       return run;
     } finally {
       signal?.removeEventListener("abort", abort);
-      for (const [index, task] of run.tasks.entries()) {
-        const key = this.key(workspace, task.sessionId);
-        if (this.controls.get(key)?.control === controls[index]) this.controls.delete(key);
-        controls[index].finish();
-      }
+      releaseControls();
     }
   }
 
-  private async executeTask(workspace: WorkspaceDefinition, run: SubagentRun, task: SubagentTask, control: TaskControl, configuration: SubagentConfiguration, publish: () => Promise<void>): Promise<void> {
+  private async executeTask(workspace: WorkspaceDefinition, run: SubagentRun, task: SubagentTask, control: TaskControl, configuration: SubagentConfiguration, delegation: DelegationTarget, publish: () => Promise<void>): Promise<void> {
     const signal = control.controller.signal;
     let release: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
@@ -195,7 +212,7 @@ export class SubagentService {
       if (!session) {
         const manager = SessionManager.create(workspace.path, await ensureWorkspaceState(workspace), { id: task.sessionId });
         manager.appendCustomEntry("pi-ark.subagent-origin", { runId: run.id, parentSessionId: run.parentSessionId });
-        session = await this.createSession(workspace, manager, configuration);
+        session = await this.createSession(workspace, manager, { model: delegation.model, thinkingLevel: delegation.thinkingLevel, tools: [...configuration.tools], systemPromptAppend: configuration.systemPromptAppend });
         control.session = session;
       }
       session.setSessionName(task.title);

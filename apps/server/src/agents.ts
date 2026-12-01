@@ -24,7 +24,8 @@ import { formatApprovalDenialReason, type ToolApprovalDecision, type ToolApprova
 import { createMemoryExtension, createMemoryTools, MEMORY_TOOLS } from "./agent-tools/memory.js";
 import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js";
 import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_STATE_TYPE, QUESTION_TOOLS, questionToken, settledQuestionIds, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
-import { SubagentService, SUBAGENT_ROLE_PROMPT, type SubagentConfiguration } from "./subagents.js";
+import { SubagentService, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
+import { resolveModelPreset, THINKING_LEVELS } from "./model-presets.js";
 import { type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
 import { createResourceLoader as createWorkspaceResourceLoader } from "./resource-loader.js";
@@ -32,7 +33,6 @@ import { extensionToolNames } from "./extensions.js";
 export { buildSessionDisplayMessages, MAX_SESSION_MESSAGES, sessionMessageId } from "./session-display.js";
 
 const FILE_TOOLS = ["read", "bash", "edit", "write"] as const;
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 type QueueItemMode = "steering" | "followUp";
@@ -168,6 +168,8 @@ function previousDisplayPageStart(messages: ReturnType<typeof buildSessionDispla
 export class AgentService {
   private readonly handles = new Map<string, AgentHandle>();
   private readonly opening = new Map<string, Promise<AgentHandle>>();
+  /** Session model preset selections, mirroring Session metadata for synchronous snapshots. */
+  private readonly sessionPresets = new Map<string, string>();
   readonly subagents: SubagentService;
   private readonly scheduledSnapshots = new WeakSet<AgentHandle>();
   private readonly fullSnapshots = new WeakSet<AgentHandle>();
@@ -187,11 +189,28 @@ export class AgentService {
       await handle.resourceReload?.catch(() => undefined);
       this.assertRuntimeAvailable(handle);
       return handle.session;
-    });
+    }, async (workspace, parent, tierNames) => this.delegationTargets(workspace, parent, tierNames));
   }
 
   private key(workspace: WorkspaceDefinition, sessionId: string): string {
     return `${workspace.id}:${sessionId}`;
+  }
+
+  /** Resolves the model preset tier of every task in one delegation call. */
+  private async delegationTargets(workspace: WorkspaceDefinition, parent: AgentSession, tierNames: Array<string | undefined>): Promise<DelegationTarget[]> {
+    const parentModel = parent.model;
+    if (!parentModel) throw new Error("A parent Session model is required for delegation");
+    const presetId = this.sessionPresets.get(parent.sessionId);
+    const parentThinkingLevel = parent.thinkingLevel;
+    return Promise.all(tierNames.map(async (tierName) => {
+      const resolved = await this.settings.resolveModelTier({ presetId, tierName, parentModel, parentThinkingLevel });
+      return { model: resolved.model, thinkingLevel: resolved.thinkingLevel, tier: { presetId: resolved.preset.id, presetName: resolved.preset.name, tierName: resolved.tier.name } };
+    }));
+  }
+
+  private async presetForSession(workspace: WorkspaceDefinition, sessionId: string) {
+    const presets = await this.settings.getModelPresets();
+    return resolveModelPreset(presets, this.sessionPresets.get(sessionId));
   }
 
   memorySourceStatus(workspace: WorkspaceDefinition, source: MemoryMessageSource) {
@@ -275,6 +294,20 @@ export class AgentService {
     this.sendSnapshot(handle);
   }
 
+  /** Stores the preset whose tiers this Session delegates with and reloads the runtime so the tool menu matches. */
+  async setModelPreset(workspace: WorkspaceDefinition, sessionId: string, presetId: unknown): Promise<void> {
+    const handle = await this.getOrOpen(workspace, sessionId);
+    if (this.subagents.store.state(workspace, sessionId).origin) throw Object.assign(new Error("Model presets are chosen in the parent Session"), { statusCode: 409 });
+    if (typeof presetId !== "string") throw Object.assign(new Error("Invalid model preset"), { statusCode: 400 });
+    const presets = await this.settings.getModelPresets();
+    if (presetId && !presets.presets.some((preset) => preset.id === presetId)) throw Object.assign(new Error("Unknown model preset"), { statusCode: 400 });
+    await setSessionMetadata(workspace, sessionId, { modelPreset: presetId || undefined });
+    if (presetId) this.sessionPresets.set(sessionId, presetId);
+    else this.sessionPresets.delete(sessionId);
+    if (this.canReloadResources(handle)) await this.reloadRuntime(handle);
+    this.sendSnapshot(handle);
+  }
+
   async fork(workspace: WorkspaceDefinition, sessionId: string, entryId: string): Promise<{ id: string }> {
     const handle = await this.getOrOpen(workspace, sessionId);
     const entry = handle.session.sessionManager.getEntry(entryId);
@@ -288,9 +321,10 @@ export class AgentService {
     if (!path) throw new Error("Session storage is unavailable");
     const source = (await getSessionMetadata(workspace))[sessionId];
     const groups = source?.groups || [];
-    const forked = await this.instantiate(workspace, SessionManager.open(path, sessionDirectory));
+    const forkedManager = SessionManager.open(path, sessionDirectory);
+    if (groups.length || source?.cacheRetention || source?.modelPreset) await setSessionMetadata(workspace, forkedManager.getSessionId(), { ...(groups.length ? { groups } : {}), ...(source?.cacheRetention ? { cacheRetention: source.cacheRetention } : {}), ...(source?.modelPreset ? { modelPreset: source.modelPreset } : {}) });
+    const forked = await this.instantiate(workspace, forkedManager);
     if (handle.session.sessionName) forked.session.setSessionName(`${handle.session.sessionName} (fork)`);
-    if (groups.length || source?.cacheRetention) await setSessionMetadata(workspace, forked.session.sessionId, { ...(groups.length ? { groups } : {}), ...(source?.cacheRetention ? { cacheRetention: source.cacheRetention } : {}) });
     cacheRetention.setOverride(forked.session.sessionId, source?.cacheRetention);
     return { id: forked.session.sessionId };
   }
@@ -434,6 +468,7 @@ export class AgentService {
     await rm(join(workspace.path, ".pi-ark", "attachments", sessionId), { recursive: true, force: true });
     await removeSessionMetadata(workspace, sessionId);
     cacheRetention.setOverride(sessionId, undefined);
+    this.sessionPresets.delete(sessionId);
     await this.subagents.deleted(workspace, sessionId);
   }
 
@@ -856,14 +891,15 @@ export class AgentService {
     });
   }
 
-  private subagentTool(workspace: WorkspaceDefinition, sessionId: string) {
+  private async subagentTool(workspace: WorkspaceDefinition, sessionId: string) {
+    const preset = await this.presetForSession(workspace, sessionId);
     return createSubagentTool(async (toolCallId, tasks: SubagentTaskInput[], signal, onUpdate) => {
       const handle = this.handles.get(this.key(workspace, sessionId));
       if (!handle?.session.model) throw new Error("A parent Session model is required for delegation");
       if (this.subagents.store.state(workspace, sessionId).origin) throw new Error("Delegate tasks from the parent Session");
       const configuration: SubagentConfiguration = { model: handle.session.model, thinkingLevel: handle.session.thinkingLevel, tools: handle.session.getActiveToolNames().filter((name) => name !== SUBAGENT && !QUESTION_TOOLS.includes(name as (typeof QUESTION_TOOLS)[number])), systemPromptAppend: handle.systemPromptAppend };
       return this.subagents.run(workspace, handle.session, configuration, toolCallId, tasks, signal, onUpdate);
-    });
+    }, { preset: { id: preset.id, name: preset.name }, tiers: preset.tiers.map((tier) => ({ name: tier.name, description: tier.description })) });
   }
 
   async getGlobalSystemPrompt(workspace: WorkspaceDefinition): Promise<{ content: string; systemPromptPath: string; appendSystemPromptPath: string }> {
@@ -874,7 +910,7 @@ export class AgentService {
     const resourceLoader = await createWorkspaceResourceLoader({ workspace, globalAppend: preferences.agent.systemPrompt.append, settingsManager });
     const extensionTools = extensionToolNames(resourceLoader);
     const tools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, SUBAGENT, ...QUESTION_TOOLS, ...extensionTools])];
-    const { session } = await createAgentSession({ cwd: workspace.path, settingsManager, sessionManager: SessionManager.inMemory(), tools, customTools: [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), this.subagentTool(workspace, "preview"), ...createQuestionTools(() => Promise.reject(new Error("Questions are unavailable in the system prompt preview")), () => Promise.reject(new Error("Questions are unavailable in the system prompt preview")))], resourceLoader });
+    const { session } = await createAgentSession({ cwd: workspace.path, settingsManager, sessionManager: SessionManager.inMemory(), tools, customTools: [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), await this.subagentTool(workspace, "preview"), ...createQuestionTools(() => Promise.reject(new Error("Questions are unavailable in the system prompt preview")), () => Promise.reject(new Error("Questions are unavailable in the system prompt preview")))], resourceLoader });
     try { return { content: session.systemPrompt, systemPromptPath, appendSystemPromptPath }; }
     finally { session.dispose(); }
   }
@@ -926,7 +962,8 @@ export class AgentService {
     const memoryEnabled = memory && await Promise.resolve().then(() => memory.isEnabled(memoryStoreId())).catch(() => false);
     const activeTools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, ...(!origin ? [SUBAGENT, ...QUESTION_TOOLS] : []), ...extensionTools, ...(memoryEnabled ? MEMORY_TOOLS : [])])];
     const tools = [...new Set([...activeTools, "codemode", ...(memory ? MEMORY_TOOLS : [])])];
-    const customTools = [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), ...(!origin ? [this.subagentTool(workspace, manager.getSessionId())] : []), ...questionTools, ...(memory ? createMemoryTools(workspace, memory, memoryStoreId, ensureMemoryStore) : [])];
+    const subagentTool = origin ? undefined : await this.subagentTool(workspace, manager.getSessionId());
+    const customTools = [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), ...(subagentTool ? [subagentTool] : []), ...questionTools, ...(memory ? createMemoryTools(workspace, memory, memoryStoreId, ensureMemoryStore) : [])];
     const { session, modelFallbackMessage } = await createAgentSession({
       cwd: workspace.path, modelRuntime: this.settings.modelRuntime, sessionManager: manager, settingsManager, tools, customTools, resourceLoader,
       model: previous?.model ?? configuration?.model ?? (hasExistingSession ? undefined : modelConfiguration.model),
@@ -939,7 +976,10 @@ export class AgentService {
 
   private async instantiateSession(workspace: WorkspaceDefinition, manager: SessionManager, configuration?: SubagentConfiguration): Promise<AgentHandle> {
     const sessionId = manager.getSessionId();
-    cacheRetention.setOverride(sessionId, (await getSessionMetadata(workspace))[sessionId]?.cacheRetention);
+    const metadata = (await getSessionMetadata(workspace))[sessionId];
+    cacheRetention.setOverride(sessionId, metadata?.cacheRetention);
+    if (metadata?.modelPreset) this.sessionPresets.set(sessionId, metadata.modelPreset);
+    else this.sessionPresets.delete(sessionId);
     const { session, systemPromptAppend, modelFallbackMessage } = await this.buildSessionRuntime(workspace, manager, configuration);
     try { await session.bindExtensions({}); }
     catch (error) { await this.shutdownSession(session); session.dispose(); throw error; }
@@ -1192,6 +1232,7 @@ export class AgentService {
         thinkingLevel: handle.session.thinkingLevel,
         availableThinkingLevels: handle.session.getAvailableThinkingLevels(),
         cacheRetention: cacheRetention.status(handle.session.sessionId),
+        modelPresetId: this.sessionPresets.get(handle.session.sessionId) ?? null,
         queue: handle.queue.map(({ id, mode, text }) => ({ id, mode, text })),
         activity: client.leafEntryId || !handle.activity ? undefined : { ...handle.activity },
         questions: deriveQuestionGroups(messages).filter((group) => group.mode === "blocking"),

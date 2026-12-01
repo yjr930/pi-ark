@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ContentBlock, type Model } from "@earendil-works/pi-ai";
+import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-question-loop-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -15,7 +16,7 @@ const { WorkspaceService } = await import("../apps/server/src/workspaces.ts");
 const { settledQuestionIds } = await import("../apps/server/src/questions.ts");
 const model: Model<"openai-completions"> = { provider: "openai", id: "question-fixture", name: "Question fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 10000 };
 const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
+const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model, getModelPresets: async () => defaultModelPresetSettings() };
 const agents = new AgentService(settings as never, new WorkspaceService([workspace]));
 const internal = agents as unknown as { handles: Map<string, { session: AgentSession }> };
 
