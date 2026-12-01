@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { approvalCloseReasonText, detectDeleteCommand, formatApprovalDenialReason } from "../apps/server/src/tool-approvals.ts";
+import { approvalCloseReasonText, detectDeleteCommand, formatApprovalDenialReason, formatAutoDenyReason, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode } from "../apps/server/src/tool-approvals.ts";
 
 function detected(script: string): string | undefined {
   return detectDeleteCommand(script)?.matched;
@@ -49,5 +49,13 @@ assert.equal(approvalCloseReasonText("deleted"), "会话被删除，该命令没
 assert.equal(approvalCloseReasonText("rollback"), "会话回滚取消了该命令");
 assert.equal(approvalCloseReasonText("unavailable"), "无法取得审批界面，该命令没有执行");
 assert.equal(formatApprovalDenialReason("rm -rf build", "denied"), "[删除审批] 用户拒绝了该删除命令。命令：rm -rf build");
+assert.equal(formatAutoDenyReason("rm -rf build", "用户不允许删除文件"), "[删除审批] 用户不允许删除文件\n命令：rm -rf build");
+assert.equal(parseDeleteCommandApprovalMode(true), "on");
+assert.equal(parseDeleteCommandApprovalMode(false), "off");
+assert.equal(parseDeleteCommandApprovalMode("deny"), "deny");
+assert.equal(parseDeleteCommandApprovalMode("nope"), undefined);
+assert.equal(normalizeDeleteCommandDenyMessage("  自定义拒绝  "), "自定义拒绝");
+assert.equal(normalizeDeleteCommandDenyMessage("   "), undefined);
+assert.equal(normalizeDeleteCommandDenyMessage(42), undefined);
 
 console.log("Delete command detection and approval text checks passed.");

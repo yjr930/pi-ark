@@ -156,6 +156,9 @@ try {
   await expect(modelCheckbox("GPT-6")).toHaveAttribute("aria-checked", "false");
 
   await select("Agent behavior");
+  await expect(page.getByText("Command approval", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Global delete command approval", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Workspace command approval scope", exact: true })).toBeVisible();
   assert.equal(await page.getByRole("heading", { name: "Agent tools", exact: true }).count(), 0);
   assert.equal(await page.locator(".tool-options").count(), 0);
   const append = page.getByLabel("Global append content");

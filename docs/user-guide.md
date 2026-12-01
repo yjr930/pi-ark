@@ -424,12 +424,14 @@ Agent 需要你确认或选择时，会在会话中显示一张问题卡片；�
 
 ### 批准删除命令
 
-Agent 准备执行包含删除文件的 bash 命令时，会在会话中暂停并显示审批卡片。
+Agent 准备执行包含删除文件的 bash 命令时，Pi-Ark 按全局或 Workspace 的有效规则处理。Settings → Agent behavior 的 Command approval 提供 Global defaults 与 Workspace overrides；每个 Workspace 默认继承全局，也可以选择 Custom。
 
-- 查看卡片中的完整命令与识别到的删除命令（如 `rm`、`git clean`）。
-- 点击 Approve 允许执行；点击 Deny 拒绝，Agent 会收到拒绝原因并改用其他方式。
+- `Ask for approval` 在会话中暂停并显示审批卡片。查看卡片中的完整命令与识别到的删除命令（如 `rm`、`git clean`），点击 Approve 允许执行，点击 Deny 拒绝；Agent 会收到拒绝原因并改用其他方式。
+- `Allow` 直接执行删除命令，不显示审批卡片。
+- `Auto-deny` 直接阻止删除命令，不显示审批卡片；工具行显示 Failed 和自动拒绝原因。你可以编辑自动拒绝反馈文本，模型会收到 `[删除审批]`、这段文本和被阻止的命令。反馈文本最多 2000 个字符。
+- 在 Workspace overrides 选择 Workspace 和 `Use global default` 或 `Custom`。选择继承时跟随全局默认；选择 Custom 时可以单独设置模式和反馈文本。
 - 子 Agent 执行的删除命令在父 Session 中审批。点击卡片中的 `Open subagent session` 可以打开子会话查看上下文。
-- 等待审批期间，会话状态显示 `Waiting for approval`，Composer 顶部的提示按钮可以滚动到卡片。
+- `Ask for approval` 等待审批期间，会话状态显示 `Waiting for approval`，Composer 顶部的提示按钮可以滚动到卡片。
 - 多个删除命令同时等待审批时，每个命令各显示一张卡片。
 
 ### Queue
@@ -653,7 +655,7 @@ PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 
 ### Agent behavior → Command approval
 
-Delete commands 开关控制删除指令审批。开启时，Agent 的 bash 命令包含删除文件的命令会暂停并等待你批准；关闭时命令直接执行。该开关默认开启，改动对下一次工具调用生效，父 Session 与子 Session 共用该设置。
+Command approval 控制删除指令审批。Global defaults 提供 Ask for approval、Allow 和 Auto-deny 三种模式；Workspace overrides 让每个 Workspace 选择继承全局或使用自己的模式与自动拒绝文本。模式为 Ask for approval 时，Agent 的 bash 命令包含删除文件的命令会暂停并等待批准；Allow 直接执行；Auto-deny 直接阻止并把可编辑的反馈文本返回给模型。改动对下一次工具调用生效。
 
 ### Memory
 

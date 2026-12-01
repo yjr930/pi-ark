@@ -1,8 +1,9 @@
 import type { SubagentOrigin, SubagentSessionState } from "../../server/src/subagent-types";
 import type { SessionActivity } from "../../server/src/session-activity";
+import type { DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "../../server/src/tool-approvals";
 export type { SubagentSessionState, SubagentRun, SubagentOrigin } from "../../server/src/subagent-types";
 export type { QuestionAnswer, QuestionGroupState, QuestionItem, QuestionOption } from "../../server/src/questions";
-export type { ToolApprovalRequest } from "../../server/src/tool-approvals";
+export type { ToolApprovalRequest, DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "../../server/src/tool-approvals";
 export type { SessionActivity, SessionActivityKind, SessionActivityStatus } from "../../server/src/session-activity";
 
 export interface Workspace {
@@ -533,5 +534,11 @@ export interface GlobalPreferences {
   agent: { systemPrompt: { append: string } };
   files: { showHiddenFiles: boolean; maxPreviewSizeMb: number };
   terminal: TerminalSettings;
-  approvals: { deleteCommands: boolean };
+  approvals: DeleteCommandApprovalSettings;
+}
+
+export interface ApprovalSettingsView {
+  global: DeleteCommandApprovalSettings;
+  override: DeleteCommandApprovalSettings | null;
+  effective: DeleteCommandApprovalSettings;
 }

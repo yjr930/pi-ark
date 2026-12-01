@@ -9,6 +9,7 @@ import { AuthFlowService } from "./auth-flows.js";
 import { AuthService } from "./auth.js";
 import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
 import { createSessionGroup, deleteSessionGroup, listSessionGroups, renameSessionGroup } from "./session-metadata.js";
+import { getApprovalSettingsView, saveWorkspaceApprovalSettings } from "./approval-settings.js";
 import { McpService } from "./mcp.js";
 import { SkillService } from "./skills.js";
 import { ExtensionService } from "./extensions.js";
@@ -201,7 +202,9 @@ app.get("/api/settings/terminal", async () => terminalSettingsResponse((await lo
 app.put<{ Body: TerminalSettings }>("/api/settings/terminal", async (request) => terminalSettingsResponse(await saveTerminalSettings(request.body)));
 app.get("/api/settings/preferences", async () => loadGlobalPreferences());
 app.put<{ Body: { files: GlobalPreferences["files"] } }>("/api/settings/preferences", async (request) => saveGlobalPreferences(request.body));
-app.put<{ Body: { deleteCommands?: unknown } }>("/api/settings/approvals", async (request) => saveApprovalSettings(request.body));
+app.put<{ Body: { deleteCommands?: unknown; deleteCommandsDenyMessage?: unknown } }>("/api/settings/approvals", async (request) => saveApprovalSettings(request.body));
+app.get<{ Params: { workspaceId: string } }>("/api/workspaces/:workspaceId/approvals", async (request) => getApprovalSettingsView(workspaces.get(request.params.workspaceId)));
+app.put<{ Params: { workspaceId: string } }>("/api/workspaces/:workspaceId/approvals", async (request) => saveWorkspaceApprovalSettings(workspaces.get(request.params.workspaceId), request.body));
 app.get<{ Querystring: { workspaceId?: string } }>("/api/skills", async (request) => skills.list(workspaceFromQuery(request.query.workspaceId)));
 app.put<{ Body: unknown }>("/api/skills/selection", async (request) => {
   const saved = await skills.saveSelection(request.body);

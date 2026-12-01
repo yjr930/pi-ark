@@ -26,6 +26,7 @@ try {
   const { AgentService } = await import("../apps/server/src/agents.ts");
   const { createResourceLoader } = await import("../apps/server/src/resource-loader.ts");
   const { createGlobalSettingsManager } = await import("../apps/server/src/settings.ts");
+const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src/tool-approvals.ts");
   const { WorkspaceService } = await import("../apps/server/src/workspaces.ts");
   const { PiCoreService } = await import("../apps/server/src/pi-core.ts");
   await config.ensurePiArkAgentState(legacyAgentDir);
@@ -41,7 +42,9 @@ try {
   assert.deepEqual(defaults.agent, { systemPrompt: { append: "" } });
   assert.deepEqual(defaults.files, { showHiddenFiles: true, maxPreviewSizeMb: 10 });
   assert.deepEqual(defaults.memory, { enabled: false, autoIndex: false, proactive: false, reviewEntries: true });
-  assert.deepEqual(defaults.approvals, { deleteCommands: true });
+  assert.deepEqual(defaults.approvals, { deleteCommands: "on", deleteCommandsDenyMessage: DEFAULT_DELETE_COMMAND_DENY_MESSAGE });
+  assert.deepEqual(config.normalizeApprovalSettings({ deleteCommands: false }), { deleteCommands: "off", deleteCommandsDenyMessage: DEFAULT_DELETE_COMMAND_DENY_MESSAGE });
+  assert.deepEqual(config.normalizeApprovalSettings({ deleteCommands: true, deleteCommandsDenyMessage: "  Custom denial  " }), { deleteCommands: "on", deleteCommandsDenyMessage: "Custom denial" });
   await Promise.all([
     config.saveWorkspaceDefinitions([{ ...workspace, name: "Queued workspace" }, otherWorkspace]),
     config.saveGlobalSystemPrompt({ append: "Shared instructions" }),

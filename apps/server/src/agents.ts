@@ -18,6 +18,7 @@ import { createSubagentTool, SUBAGENT } from "./agent-tools/subagent.js";
 import { createWebfetchTool, WEBFETCH } from "./agent-tools/webfetch.js";
 import { createQuestionTools } from "./agent-tools/question.js";
 import { createDeleteApprovalExtension, type DeleteApprovalInput } from "./agent-tools/tool-approval.js";
+import { loadEffectiveApprovalSettings } from "./approval-settings.js";
 import { formatApprovalDenialReason, type ToolApprovalDecision, type ToolApprovalRequest } from "./tool-approvals.js";
 import { createMemoryExtension, createMemoryTools, MEMORY_TOOLS } from "./agent-tools/memory.js";
 import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js";
@@ -883,7 +884,7 @@ export class AgentService {
     const ensureMemoryStore = this.ensureMemoryStore?.bind(this, workspace);
     const resourceLoader = await createWorkspaceResourceLoader({
       workspace, globalAppend: origin ? `${systemPromptAppend}\n\n${SUBAGENT_ROLE_PROMPT}` : systemPromptAppend,
-      settingsManager, extensionFactories: [...(memory ? [createMemoryExtension(memory, memoryStoreId)] : []), createDeleteApprovalExtension((input) => this.requestDeleteApproval(workspace, input))],
+      settingsManager, extensionFactories: [...(memory ? [createMemoryExtension(memory, memoryStoreId)] : []), createDeleteApprovalExtension((input) => this.requestDeleteApproval(workspace, input), () => loadEffectiveApprovalSettings(workspace))],
       refreshExtensions: Boolean(previous),
     });
     if (previous) {

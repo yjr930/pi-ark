@@ -1,10 +1,17 @@
 # 删除指令审批
 
-本文档描述 Pi-Ark 的删除指令审批能力：Agent 通过 `bash` 执行删除文件的命令时，运行暂停，用户在会话界面批准或拒绝后才继续。文档按当前实现编写，涉及 `apps/server/src/tool-approvals.ts`、`apps/server/src/agent-tools/tool-approval.ts`、`apps/server/src/agents.ts`、`apps/server/src/config.ts`、`apps/web/src/components/ToolApprovalCard.tsx` 和 `apps/web/src/components/Chat.tsx`。
+本文档描述 Pi-Ark 的删除指令审批能力：Agent 通过 `bash` 执行删除文件的命令时，Pi-Ark 按全局或 Workspace 规则等待用户批准、直接允许或自动拒绝。文档按当前实现编写，涉及 `apps/server/src/tool-approvals.ts`、`apps/server/src/approval-settings.ts`、`apps/server/src/agent-tools/tool-approval.ts`、`apps/server/src/agents.ts`、`apps/server/src/config.ts`、`apps/web/src/components/ApprovalSettings.tsx`、`apps/web/src/components/ToolApprovalCard.tsx` 和 `apps/web/src/components/Chat.tsx`。
 
-## 开关
+## 配置与作用域
 
-`PI_ARK_HOME/config.json` 的 `preferences.approvals.deleteCommands` 控制该功能，默认值为 `true`。Settings 的 Agent behavior 类别提供 Delete commands 开关，保存到同一个字段。审批在每次识别到删除命令时读取当前配置，因此开关改动对下一次工具调用生效，父子 Session 都使用同一份配置。
+全局默认保存在 `PI_ARK_HOME/config.json` 的 `preferences.approvals`：
+
+- `deleteCommands`：`on`（等待审批）、`off`（直接允许）或 `deny`（自动拒绝）。
+- `deleteCommandsDenyMessage`：自动拒绝时返回给模型的反馈文本，最多 2000 个字符。
+
+Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 对象中，结构与全局默认相同。没有 `approvals` 字段表示该 Workspace 继承全局默认；所有 Workspace 默认都继承全局。旧的布尔 `deleteCommands` 配置继续兼容：`true` 迁移为 `on`，`false` 迁移为 `off`，缺失时使用 `on`。
+
+Settings 的 Agent behavior 类别提供两个区域：Global defaults 与 Workspace overrides。Workspace overrides 可以选择一个 Workspace，并选择 `Use global default` 或 `Custom`。两种作用域都提供三种模式；模式为 Auto-deny 时可以编辑自动拒绝反馈文本。配置在每次识别到删除命令时读取，因此改动对下一次工具调用生效；父子 Session 使用发起命令的 Workspace 的有效配置。
 
 ## 识别范围
 
@@ -29,9 +36,9 @@
 
 1. 只处理 `bash` 工具，读取 `command`。
 2. 用识别器检查脚本，没有删除命令时直接放行。
-3. 读取 `preferences.approvals.deleteCommands`，关闭时直接放行。
-4. 调用 Server 的审批入口，等待 Promise 结算。
-5. 用户批准时返回 `undefined`，工具按原参数执行；用户拒绝、运行中止或其他关闭原因时返回 `{ block: true, reason }`，pi 把 `reason` 写成该调用的错误 tool result，模型看到 `[删除审批]` 开头的说明。
+3. 读取该 Workspace 的有效配置：存在 Workspace 覆盖时使用覆盖，否则使用全局默认。模式为 `off` 时直接放行。
+4. 模式为 `deny` 时直接返回 `{ block: true, reason }`。`reason` 为 `[删除审批] <用户配置的文本>\n命令：<command>`；此时不创建审批卡片，也不进入 pending 集合，模型收到自定义反馈。
+5. 模式为 `on` 时调用 Server 的审批入口，等待 Promise 结算。用户批准时返回 `undefined`，工具按原参数执行；用户拒绝、运行中止或其他关闭原因时返回 `{ block: true, reason }`，pi 把 `reason` 写成该调用的错误 tool result，模型看到 `[删除审批]` 开头的说明。
 
 脚本内嵌套调用（例如 `codemode` 脚本调用 `bash`）同样经过 `tool_call`，审批卡片挂到发起脚本的工具行。
 
@@ -58,16 +65,19 @@
 
 | Method 与 path | 行为 |
 |---|---|
+| `GET /api/workspaces/:workspaceId/approvals` | 读取全局默认、Workspace 覆盖与有效配置 |
+| `PUT /api/workspaces/:workspaceId/approvals` | 保存 Workspace 覆盖；`useGlobal: true` 清除覆盖 |
+| `PUT /api/settings/approvals` | 保存全局模式与自动拒绝文本 |
 | `POST /api/workspaces/:workspaceId/sessions/:sessionId/approvals/:approvalId/approve` | 批准该命令 |
 | `POST /api/workspaces/:workspaceId/sessions/:sessionId/approvals/:approvalId/deny` | 拒绝该命令 |
 
-Agent WebSocket 支持 `approve-tool` 与 `deny-tool` 命令，参数为 `approvalId`。审批已结算时返回 409。
+Agent WebSocket 支持 `approve-tool` 与 `deny-tool` 命令，参数为 `approvalId`。审批已结算时返回 409。自动拒绝不产生 pending 审批。
 
 Snapshot 包含 `approvals`（当前待审批项列表）与 `waitingForApproval`；历史分支视图不返回审批。Session status 包含 `waitingForApproval`。审批新增和结算都会重新发送 snapshot。
 
 ## 界面
 
-审批卡片显示在发起命令的工具行下方，工具行本身保持原有的 Running 状态：
+审批卡片只出现在 `on` 模式。`off` 模式直接执行，`deny` 模式不显示卡片，工具行在执行前显示 Failed 与自动拒绝原因。`on` 模式的审批卡片显示在发起命令的工具行下方，工具行本身保持原有的 Running 状态：
 
 - 卡片 header 显示盾牌图标、`Delete command needs approval` 标题、来源说明和 `Waiting` 状态；来自子 Session 的卡片在来源说明中显示 `Subagent` 与任务标题。
 - 卡片正文用等宽字体显示完整命令，下方显示识别到的删除命令；来自子 Session 时提供 `Open subagent session` 链接。
@@ -80,4 +90,4 @@ Snapshot 包含 `approvals`（当前待审批项列表）与 `waitingForApproval
 
 ## 检查
 
-`scripts/check-tool-approval.ts` 覆盖识别器的命令分类、引号与干跑排除，以及拒绝原因文本。
+`scripts/check-tool-approval.ts` 覆盖识别器的命令分类、引号与干跑排除、模式与拒绝文本解析，以及交互拒绝和自动拒绝的提示文本。`scripts/check-approval-settings.ts` 覆盖全局默认、Workspace 覆盖、继承与旧布尔迁移。`scripts/check-tool-approval-loop.ts` 覆盖三种模式的运行时行为、自动拒绝反馈和 Workspace 覆盖。`check-settings-ui` 检查 Settings 中的全局与 Workspace 审批控件。

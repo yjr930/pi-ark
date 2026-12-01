@@ -1,6 +1,6 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { loadApprovalSettings } from "../config.js";
-import { detectDeleteCommand, formatApprovalDenialReason, type ToolApprovalDecision } from "../tool-approvals.js";
+import { loadApprovalSettings, normalizeApprovalSettings, type ApprovalSettings } from "../config.js";
+import { detectDeleteCommand, formatApprovalDenialReason, formatAutoDenyReason, type ToolApprovalDecision } from "../tool-approvals.js";
 
 export interface DeleteApprovalInput {
   sessionId: string;
@@ -13,9 +13,10 @@ export interface DeleteApprovalInput {
 }
 
 export type DeleteApprovalDispatch = (input: DeleteApprovalInput) => Promise<ToolApprovalDecision>;
+export type DeleteApprovalSettingsLoader = () => Promise<ApprovalSettings>;
 
-/** Blocks bash calls that delete files until the approval is decided in a Session interface. */
-export function createDeleteApprovalExtension(request: DeleteApprovalDispatch): ExtensionFactory {
+/** Applies the effective global or workspace rule before a bash delete command runs. */
+export function createDeleteApprovalExtension(request: DeleteApprovalDispatch, loadSettings: DeleteApprovalSettingsLoader = loadApprovalSettings): ExtensionFactory {
   return (pi) => {
     pi.on("tool_call", async (event, ctx) => {
       if (event.toolName !== "bash") return undefined;
@@ -23,8 +24,9 @@ export function createDeleteApprovalExtension(request: DeleteApprovalDispatch): 
       if (typeof command !== "string" || !command.trim()) return undefined;
       const detection = detectDeleteCommand(command);
       if (!detection) return undefined;
-      const settings = await loadApprovalSettings().catch(() => ({ deleteCommands: true }));
-      if (!settings.deleteCommands) return undefined;
+      const settings = await loadSettings().catch(() => normalizeApprovalSettings(undefined));
+      if (settings.deleteCommands === "off") return undefined;
+      if (settings.deleteCommands === "deny") return { block: true, reason: formatAutoDenyReason(command, settings.deleteCommandsDenyMessage) };
       const decision = await request({ sessionId: ctx.sessionManager.getSessionId(), toolCallId: event.toolCallId, ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}), command, matched: detection.matched, signal: ctx.signal });
       if (decision.approved) return undefined;
       return { block: true, reason: decision.reason || formatApprovalDenialReason(command, "denied") };

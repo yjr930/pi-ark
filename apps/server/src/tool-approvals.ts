@@ -22,6 +22,27 @@ export interface ToolApprovalRequest {
 
 export type ToolApprovalDecision = { approved: true } | { approved: false; reason: string };
 export type ToolApprovalCloseReason = "denied" | "aborted" | "deleted" | "rollback" | "unavailable";
+export type DeleteCommandApprovalMode = "on" | "off" | "deny";
+export interface DeleteCommandApprovalSettings {
+  deleteCommands: DeleteCommandApprovalMode;
+  deleteCommandsDenyMessage: string;
+}
+export const DEFAULT_DELETE_COMMAND_DENY_MESSAGE = "用户不允许 Agent 删除文件，该命令没有执行。";
+export const MAX_DELETE_COMMAND_DENY_MESSAGE_LENGTH = 2000;
+
+/** Accept the current mode strings and the legacy boolean switch. */
+export function parseDeleteCommandApprovalMode(value: unknown): DeleteCommandApprovalMode | undefined {
+  if (value === "on" || value === "off" || value === "deny") return value;
+  if (value === true) return "on";
+  if (value === false) return "off";
+  return undefined;
+}
+
+export function normalizeDeleteCommandDenyMessage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const message = value.trim().slice(0, MAX_DELETE_COMMAND_DENY_MESSAGE_LENGTH);
+  return message || undefined;
+}
 
 const DELETE_COMMANDS = new Set(["rm", "rmdir", "unlink", "shred"]);
 const SHELL_COMMANDS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish"]);
@@ -202,4 +223,9 @@ export function approvalCloseReasonText(reason: ToolApprovalCloseReason): string
 /** Text the model receives when a delete command is blocked. */
 export function formatApprovalDenialReason(command: string, reason: ToolApprovalCloseReason): string {
   return `[删除审批] ${approvalCloseReasonText(reason)}。命令：${command}`;
+}
+
+/** Text the model receives when a workspace or global rule denies the command automatically. */
+export function formatAutoDenyReason(command: string, message: string): string {
+  return `[删除审批] ${message}\n命令：${command}`;
 }

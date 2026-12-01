@@ -17,6 +17,7 @@ const workspace = { id: "approval-loop", name: "Approval loop checks", path: joi
 const { AgentService } = await import("../apps/server/src/agents.ts");
 const { WorkspaceService } = await import("../apps/server/src/workspaces.ts");
 const { saveApprovalSettings } = await import("../apps/server/src/config.ts");
+const { saveWorkspaceApprovalSettings } = await import("../apps/server/src/approval-settings.ts");
 const model: Model<"openai-completions"> = { provider: "openai", id: "approval-fixture", name: "Approval fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 10000 };
 const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model };
@@ -129,7 +130,7 @@ try {
   await assert.rejects(agents.decideApproval(workspace, opened.id, "missing-approval", true), /no longer open/);
 
   // The Settings switch disables the check for the next tool call.
-  await saveApprovalSettings({ deleteCommands: false });
+  await saveApprovalSettings({ deleteCommands: "off" });
   const disabledVictim = join(workspace.path, "disabled.txt");
   await writeFile(disabledVictim, "delete me");
   scripted.push({ id: "bash-4", name: "bash", arguments: { command: "rm disabled.txt" } });
@@ -139,7 +140,43 @@ try {
   assert.equal(approvals().length, 0);
   await assert.rejects(access(disabledVictim), /ENOENT/);
   await session.waitForIdle();
-  await saveApprovalSettings({ deleteCommands: true });
+
+  // Auto-deny blocks the next delete and sends the editable message to the model.
+  await saveApprovalSettings({ deleteCommands: "deny", deleteCommandsDenyMessage: "全局自动拒绝：不要删除文件。" });
+  const autoDeniedVictim = join(workspace.path, "auto-denied.txt");
+  await writeFile(autoDeniedVictim, "keep me");
+  scripted.push({ id: "bash-auto", name: "bash", arguments: { command: "rm auto-denied.txt" } });
+  sendPrompt("Try to remove the file.");
+  await waitFor(() => toolResults.has("bash-auto"), "auto-denied command result");
+  assert.equal(toolResults.get("bash-auto")!.isError, true);
+  assert.equal(toolResults.get("bash-auto")!.text, "[删除审批] 全局自动拒绝：不要删除文件。\n命令：rm auto-denied.txt");
+  assert.equal(await readFile(autoDeniedVictim, "utf8"), "keep me");
+  assert.equal(status()?.waitingForApproval, false);
+  assert.equal(approvals().length, 0);
+  await session.waitForIdle();
+
+  // A workspace override is used instead of the global default and can be removed again.
+  await saveApprovalSettings({ deleteCommands: "off" });
+  await saveWorkspaceApprovalSettings(workspace, { useGlobal: false, deleteCommands: "deny", deleteCommandsDenyMessage: "Workspace 自动拒绝" });
+  const workspaceDeniedVictim = join(workspace.path, "workspace-denied.txt");
+  await writeFile(workspaceDeniedVictim, "keep me");
+  scripted.push({ id: "bash-workspace-deny", name: "bash", arguments: { command: "rm workspace-denied.txt" } });
+  sendPrompt("Try the workspace rule.");
+  await waitFor(() => toolResults.has("bash-workspace-deny"), "workspace auto-denied result");
+  assert.equal(toolResults.get("bash-workspace-deny")!.isError, true);
+  assert.equal(toolResults.get("bash-workspace-deny")!.text, "[删除审批] Workspace 自动拒绝\n命令：rm workspace-denied.txt");
+  assert.equal(await readFile(workspaceDeniedVictim, "utf8"), "keep me");
+  assert.equal(approvals().length, 0);
+  await session.waitForIdle();
+  await saveWorkspaceApprovalSettings(workspace, { useGlobal: true });
+  const workspaceAllowedVictim = join(workspace.path, "workspace-allowed.txt");
+  await writeFile(workspaceAllowedVictim, "delete me");
+  scripted.push({ id: "bash-workspace-allow", name: "bash", arguments: { command: "rm workspace-allowed.txt" } });
+  sendPrompt("Use the global rule again.");
+  await waitFor(() => toolResults.has("bash-workspace-allow"), "workspace inherited result");
+  await assert.rejects(access(workspaceAllowedVictim), /ENOENT/);
+  await session.waitForIdle();
+  await saveApprovalSettings({ deleteCommands: "on" });
 
   // Subagent calls are approved in the parent Session with a link to the child.
   const childSessionId = "00000000-0000-4000-8000-0000000000c1";

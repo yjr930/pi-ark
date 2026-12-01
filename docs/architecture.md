@@ -88,7 +88,7 @@ docs/               产品、架构、使用和集成文档
 | Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数与进度回调 |
 | Question tool | `apps/server/src/agent-tools/question.ts` | `question` 与 `question_background` 的参数结构、说明和返回值 |
 | Question state | `apps/server/src/questions.ts` | 问题参数规范化、答案解析、状态推导与回答文本 |
-| Tool approval | `apps/server/src/tool-approvals.ts`、`agent-tools/tool-approval.ts` | 删除命令识别、审批原因文本、`tool_call` 拦截与审批请求类型 |
+| Tool approval | `apps/server/src/tool-approvals.ts`、`approval-settings.ts`、`agent-tools/tool-approval.ts` | 删除命令识别、审批模式与文本、全局/Workspace 配置解析、`tool_call` 拦截与审批请求类型 |
 | Web fetch tool | `apps/server/src/agent-tools/webfetch.ts` | `webfetch` 的参数、HTML 转 Markdown、响应体上限与错误处理 |
 | Subagent runtime | `apps/server/src/subagents.ts`、`subagent-types.ts` | 子 Session 的创建、调度、停止与结果汇总 |
 | Subagent store | `apps/server/src/subagent-store.ts` | 委派记录的保存、关系查询与中断恢复 |
@@ -311,11 +311,11 @@ HTTP routes `POST /api/workspaces/:workspaceId/sessions/:sessionId/questions/:to
 
 ### Tool approval
 
-`AgentService` 通过 `createWorkspaceResourceLoader({ extensionFactories })` 为每个 Session 注册删除审批扩展（`createDeleteApprovalExtension`）。扩展监听 pi 的 `tool_call` 事件，只处理 `bash`，用 `detectDeleteCommand()` 检查命令中的删除命令，再读取 `preferences.approvals.deleteCommands`；命中且开关开启时，扩展调用 `AgentService.requestDeleteApproval()` 并等待 Promise。批准时扩展返回 `undefined`，拒绝时返回 `{ block: true, reason }`，pi 将 `reason` 写成该调用的错误 tool result。
+`AgentService` 通过 `createWorkspaceResourceLoader({ extensionFactories })` 为每个 Session 注册删除审批扩展（`createDeleteApprovalExtension`）。扩展监听 pi 的 `tool_call` 事件，只处理 `bash`，用 `detectDeleteCommand()` 检查命令中的删除命令，再读取该 Workspace 的有效审批配置。有效配置优先使用 `<workspace>/.pi-ark/settings.json` 的 `approvals`，没有覆盖时使用 `PI_ARK_HOME/config.json` 的 `preferences.approvals`。模式为 `off` 时放行；模式为 `deny` 时直接返回 `{ block: true, reason }`，不登记 pending 审批，`reason` 包含用户可编辑的反馈文本与命令；模式为 `on` 时扩展调用 `AgentService.requestDeleteApproval()` 并等待 Promise。批准时扩展返回 `undefined`，拒绝时返回 `{ block: true, reason }`，pi 将 `reason` 写成该调用的错误 tool result。
 
 `requestDeleteApproval()` 把待审批项登记在 Session runtime 的 `pendingApprovals`，键为随机 `approvalId`。子 Session 的待审批项登记在父 Session 的 runtime，`SubagentStore.findTask()` 提供父 Session ID、`subagent` 工具调用 ID 与任务标题；审批卡片因此显示在父 Session，并带上子 Session 链接。`finishApproval()` 结算 Promise 并重新发送 snapshot。会话 Stop、删除与回滚分别把待审批项结算为 `aborted`、`deleted` 与 `rollback`，工具调用的中止信号同样结算为 `aborted`。
 
-HTTP routes `POST /api/workspaces/:workspaceId/sessions/:sessionId/approvals/:approvalId/approve` 与 `.../deny` 提供决策入口；Agent WebSocket 对应 `approve-tool` 与 `deny-tool` 命令。已结算的审批返回 409。Snapshot 携带 `approvals` 与 `waitingForApproval`，历史分支视图不返回审批，Session status 同步携带 `waitingForApproval`。识别范围、审批状态字段与界面行为见 [删除指令审批](design-tool-approval.md)。
+HTTP routes `GET/PUT /api/workspaces/:workspaceId/approvals` 读取与保存 Workspace 覆盖；`PUT /api/settings/approvals` 保存全局模式与自动拒绝文本。`POST /api/workspaces/:workspaceId/sessions/:sessionId/approvals/:approvalId/approve` 与 `.../deny` 提供决策入口；Agent WebSocket 对应 `approve-tool` 与 `deny-tool` 命令。已结算的审批返回 409。Snapshot 携带 `approvals` 与 `waitingForApproval`，历史分支视图不返回审批，Session status 同步携带 `waitingForApproval`。自动拒绝不产生 pending 审批。识别范围、审批状态字段与界面行为见 [删除指令审批](design-tool-approval.md)。
 
 ### Pi-Ark link 读取工具
 
@@ -503,7 +503,7 @@ SettingsService 使用 pi 的 SettingsManager 和 ModelRuntime。`SettingsServic
 
 Global settings 分布在以下文件：
 
-- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值和删除审批开关）：`PI_ARK_HOME/config.json`。
+- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值和删除审批全局默认）：`PI_ARK_HOME/config.json`。
 - Enabled models、default provider/model/thinking、queue modes、compaction 和 retry：`PI_ARK_AGENT_DIR/settings.json`。
 - Credentials：`PI_ARK_AGENT_DIR/auth.json`。
 - Custom models：`PI_ARK_AGENT_DIR/models.json`。
@@ -626,12 +626,12 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
       "disabledWorkspace": {}
     },
     "memory": { "enabled": false, "autoIndex": false, "proactive": false, "reviewEntries": true },
-    "approvals": { "deleteCommands": true }
+    "approvals": { "deleteCommands": "on", "deleteCommandsDenyMessage": "用户不允许 Agent 删除文件，该命令没有执行。" }
   }
 }
 ```
 
-缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals.deleteCommands` 保存删除审批开关，读取配置时归一化为上述结构，历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ "deleteCommands": true }` payload 更新删除审批开关。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
 
 ### Settings 的页面缓存
 
@@ -665,7 +665,7 @@ Instance-aware CLI 的 `rollback` command 对调 `current` 与 `previous`，写�
 
 | 路径 | 内容 |
 |---|---|
-| `PI_ARK_HOME/config.json` | Listen、TLS、auth hash、Workspace registry 和共享 preferences（提示词、Files、Terminal shell、Skills 停用清单、Memory 全局默认值与删除审批开关） |
+| `PI_ARK_HOME/config.json` | Listen、TLS、auth hash、Workspace registry 和共享 preferences（提示词、Files、Terminal shell、Skills 停用清单、Memory 全局默认值与删除审批全局默认） |
 | `PI_ARK_HOME/tls/` | Setup 生成的 TLS key 和 certificate |
 | `PI_ARK_HOME/memory/<store-id>.json` | 单个 Workspace 注册的 Memory 覆盖选项、条目与建议；按存储标识串行原子写入 |
 | `PI_ARK_HOME/auth-sessions.json` | 登录 token 的 SHA-256 哈希、expiry 与 credential fingerprint |
@@ -697,6 +697,7 @@ Workspace 注册记录的 `memoryStoreId` 指向对应的 Memory 文件。新注
 | `<workspace>/.pi/mcp.json` | 兼容位置，项目级 MCP server 定义 |
 | `<workspace>/.agents/skills/` | 兼容位置，Pi 从工作区到仓库根目录读取的 skill |
 | `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups 和 group definitions |
+| `<workspace>/.pi-ark/settings.json` | Workspace 级删除审批覆盖；缺失 `approvals` 时继承全局 |
 | `<workspace>/.pi-ark/attachments/<session>/` | Session attachments |
 
 Global config、Session metadata 和 Workspace Notebook 使用 temporary file 加 rename 的方式写入。Global config 使用服务进程级 write queue，Session metadata 按 Workspace 使用 write queue，Notebook 按目标文件使用 write queue。Web Notebook 在输入停止约 300 ms 后保存，并在 blur 或页面卸载时提交尚未保存的内容；同一页面的请求通过 Promise chain 按编辑顺序发送。
@@ -808,7 +809,8 @@ interface TerminalInfo {
 | GET/PUT | `/api/settings/system-prompt` | 读取 effective prompt preview，或保存 Global append |
 | GET/PATCH | `/api/settings/memory` | 返回 `{ defaults, prompt }`（`prompt` 为内置的主动提议提示词）。PATCH 支持部分布尔字段（`enabled`、`autoIndex`、`proactive` 和 `reviewEntries`），省略字段保持原值 |
 | GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory` 和 `approvals`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
-| PUT | `/api/settings/approvals` | 使用 `{ deleteCommands }` payload 更新删除指令审批开关 |
+| PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
+| GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
 | GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令和 latest release |
 | POST | `/api/settings/release/update` | 安装并切换到 latest Pi-Ark release |
@@ -1045,7 +1047,7 @@ npm run release:build
 
 `check:release-process` 使用隔离 Git repository、bare remote 和受控的 GitHub API 响应，检查构建来源、候选准备、源码修正、中断恢复、tag 冲突、候选安装包复用和正式交付清单；该命令包含在 `check:behavior` 中。
 
-`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。`check-steering` 使用真实 SDK Session 与受控模型响应，覆盖 Queue 转为 Steering 后的投递标记、display projection 的 `steering` 标志、Run 内分段，以及 reload activity 的 running 与 done snapshot。
+`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。`check-steering` 使用真实 SDK Session 与受控模型响应，覆盖 Queue 转为 Steering 后的投递标记、display projection 的 `steering` 标志、Run 内分段，以及 reload activity 的 running 与 done snapshot。`check-approval-settings` 覆盖全局默认、Workspace 覆盖、继承与旧布尔迁移；`check-tool-approval-loop` 覆盖三种审批模式的运行时行为。
 
 `check:setup` 检查 setup 的参数与环境变量、TLS certificate、密码摘要与 HTTPS。`check:platform` 检查平台默认路径、release state、staging 与路径迁移。`check:release -- <artifact-dir>` 使用解压后的原生 artifact 执行 portable 安装 smoke，并确认服务重启后已有 auth cookie 仍有效；设置 `PI_ARK_SMOKE_ROLLBACK=1` 后还会覆盖版本切换与 rollback 的数据保留，Release workflow 使用该设置。
 

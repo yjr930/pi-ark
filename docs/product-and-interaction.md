@@ -151,13 +151,15 @@ Agent 可以通过提问工具向用户提交一个带选项的问题组。阻�
 
 ### 删除指令审批
 
-Agent 的 `bash` 命令包含删除文件的命令时，Pi-Ark 暂停该命令并在会话中显示审批卡片。该功能默认开启，可在 **Settings → Agent behavior** 的 **Delete commands** 中关闭，开关改动对下一次工具调用生效。
+Agent 的 `bash` 命令包含删除文件的命令时，Pi-Ark 按有效审批规则处理。Settings → Agent behavior 的 Command approval 提供 Global defaults 与 Workspace overrides；每个 Workspace 默认使用全局默认，也可以选择 `Custom` 保存自己的模式与反馈文本。改动对下一次工具调用生效。
 
-- 卡片显示在发起命令的工具行下方，顶部为盾牌图标、`Delete command needs approval` 和 `Waiting` 状态。
-- 卡片正文用等宽字体显示完整命令，并标明识别到的删除命令（如 `rm`、`git clean`）。
-- 底部提供 `Deny` 与 `Approve`。批准后命令执行，工具行回到正常的 Running 与 Completed 状态；拒绝后该调用显示 Failed，并附上拒绝原因。
-- 子 Session 执行的删除命令在父 Session 中审批。卡片标明 `Subagent` 与任务标题，并提供 `Open subagent session` 链接，便于查看上下文。多个待审批请求各自显示一张卡片，按请求顺序堆叠。
-- 等待审批时 header status 显示 `Waiting for approval`，Session 列表中对应的 Session 显示盾牌图标；子 Session 页面的 Parent Agent 状态显示 `waiting for approval`。
+- 全局默认与 Workspace 覆盖都提供 `Ask for approval`、`Allow`、`Auto-deny` 三种模式。
+- `Ask for approval` 暂停命令并在会话中显示审批卡片。卡片显示在发起命令的工具行下方，顶部为盾牌图标、`Delete command needs approval` 和 `Waiting` 状态；正文显示完整命令和识别到的删除命令；底部提供 `Deny` 与 `Approve`。批准后命令执行，工具行回到 Running 与 Completed；拒绝后该调用显示 Failed，并附上拒绝原因。
+- `Allow` 不显示卡片，删除命令直接执行。
+- `Auto-deny` 不显示卡片，命令在执行前被阻止，工具行显示 Failed 和自动拒绝原因。模型收到 `[删除审批] <用户配置的文本>` 与命令。自动拒绝文本可在 Global defaults 或 Workspace 的 Custom 配置中编辑，最多 2000 个字符。
+- Workspace overrides 选择一个 Workspace，并选择 `Use global default` 或 `Custom`。选择继承时不保存独立的审批覆盖；选择 Custom 时可以独立设置三种模式和自动拒绝文本。设置区显示全局默认与当前生效模式。
+- 子 Session 执行的删除命令在父 Session 中审批。卡片标明 `Subagent` 与任务标题，并提供 `Open subagent session` 链接。多个待审批请求各自显示一张卡片，按请求顺序堆叠。
+- `Ask for approval` 等待审批时 header status 显示 `Waiting for approval`，Session 列表中对应的 Session 显示盾牌图标；子 Session 页面的 Parent Agent 状态显示 `waiting for approval`。
 - Composer 顶部显示待审批数量和 `Show request` 按钮，点击后滚动到第一张卡片。待审批的工具调用不进入 `show more tool calls` 折叠。
 
 审批卡片使用 `--fs-*` 字号变量，与 Appearance 中的整体字号倍率一起缩放。
@@ -286,7 +288,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
 - Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model 和 default thinking level。
-- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Steering、Follow-up、automatic compaction、automatic retry 和 Delete commands 审批开关。
+- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
 - MCP：MCP server 列表、启用开关、连接状态、诊断与浏览器运行时。

@@ -5,8 +5,10 @@ import { isAbsolute, join, resolve } from "node:path";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { normalizeMemoryDefaults, validateMemorySettingsPatch, type MemorySettings } from "./memory-settings.js";
 import { normalizeTerminalSettings, resolveTerminalShell, validateTerminalSettings, type TerminalSettings } from "./terminal-shells.js";
+import { DEFAULT_DELETE_COMMAND_DENY_MESSAGE, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode, type DeleteCommandApprovalSettings } from "./tool-approvals.js";
 export type { MemorySettings } from "./memory-settings.js";
 export type { TerminalSettings, TerminalShell, TerminalProfile } from "./terminal-shells.js";
+export type { DeleteCommandApprovalMode, DeleteCommandApprovalSettings } from "./tool-approvals.js";
 
 export interface WorkspaceDefinition {
   id: string;
@@ -29,10 +31,7 @@ export interface SkillSelection {
   disabledWorkspace: Record<string, string[]>;
 }
 
-export interface ApprovalSettings {
-  /** Pauses bash commands that delete files until the user approves them. */
-  deleteCommands: boolean;
-}
+export type ApprovalSettings = DeleteCommandApprovalSettings;
 
 export interface GlobalPreferences {
   agent: { systemPrompt: { append: string } };
@@ -178,7 +177,10 @@ function normalizeGlobalPreferences(input?: Partial<GlobalPreferences>): GlobalP
 
 export function normalizeApprovalSettings(input: unknown): ApprovalSettings {
   const raw = typeof input === "object" && input !== null ? input as Record<string, unknown> : {};
-  return { deleteCommands: typeof raw.deleteCommands === "boolean" ? raw.deleteCommands : true };
+  return {
+    deleteCommands: parseDeleteCommandApprovalMode(raw.deleteCommands) ?? "on",
+    deleteCommandsDenyMessage: normalizeDeleteCommandDenyMessage(raw.deleteCommandsDenyMessage) ?? DEFAULT_DELETE_COMMAND_DENY_MESSAGE,
+  };
 }
 
 export async function loadApprovalSettings(): Promise<ApprovalSettings> {
@@ -193,12 +195,16 @@ export async function loadApprovalSettings(): Promise<ApprovalSettings> {
 export async function saveApprovalSettings(input: unknown): Promise<ApprovalSettings> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw Object.assign(new Error("Invalid approval settings"), { statusCode: 400 });
   const raw = input as Record<string, unknown>;
-  if (typeof raw.deleteCommands !== "boolean") throw Object.assign(new Error("deleteCommands must be a boolean"), { statusCode: 400 });
-  const approvals: ApprovalSettings = { deleteCommands: raw.deleteCommands };
-  const next = await updateGlobalConfig((current) => ({
-    ...current,
-    preferences: { ...normalizeGlobalPreferences(current.preferences), approvals },
-  }));
+  const mode = parseDeleteCommandApprovalMode(raw.deleteCommands);
+  if (!mode) throw Object.assign(new Error("deleteCommands must be on, off, or deny"), { statusCode: 400 });
+  if (raw.deleteCommandsDenyMessage !== undefined && typeof raw.deleteCommandsDenyMessage !== "string") throw Object.assign(new Error("deleteCommandsDenyMessage must be a string"), { statusCode: 400 });
+  const message = raw.deleteCommandsDenyMessage === undefined ? undefined : normalizeDeleteCommandDenyMessage(raw.deleteCommandsDenyMessage);
+  if (raw.deleteCommandsDenyMessage !== undefined && !message) throw Object.assign(new Error("deleteCommandsDenyMessage must not be empty"), { statusCode: 400 });
+  const next = await updateGlobalConfig((current) => {
+    const preferences = normalizeGlobalPreferences(current.preferences);
+    const approvals: ApprovalSettings = { deleteCommands: mode, deleteCommandsDenyMessage: message ?? preferences.approvals.deleteCommandsDenyMessage };
+    return { ...current, preferences: { ...preferences, approvals } };
+  });
   return next.preferences.approvals;
 }
 
