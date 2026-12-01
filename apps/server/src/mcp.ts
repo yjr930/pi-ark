@@ -60,7 +60,7 @@ interface McpListPayload {
 const PLAYWRIGHT_SERVER = "playwright";
 const EXA_SERVER = "exa";
 const BUILTIN_SERVERS = new Set([PLAYWRIGHT_SERVER, EXA_SERVER]);
-const EXA_DESCRIPTION = "Web search and page content fetching (Exa). Use for current technical docs, papers and news. web_search_exa requires query and objective: objective names the documents that should rank first and the facts to extract. web_fetch_exa takes urls and accepts many URLs in one call. Exa limits the whole account to about 3 requests per second on the free tier, so this server runs a local queue that spaces calls and retries HTTP 429 with backoff; up to 8 parallel calls in one batch are safe. A result that mentions 429 means Exa is throttling the account, which is temporary: wait a few seconds and retry the same call instead of switching to another tool.";
+const EXA_DESCRIPTION = "Web search and page content fetching (Exa). Use for current technical docs, papers and news. web_search_exa requires query and objective: objective names the documents that should rank first and the facts to extract. web_fetch_exa takes urls.";
 const PLAYWRIGHT_MCP_PACKAGE = "@playwright/mcp@0.0.85";
 const ADVANCED_CAPABILITIES = "--caps=config,network,storage,devtools,vision";
 const PLAYWRIGHT_BROWSER_ARGS = ["--browser=chromium", "--headless"];
@@ -69,54 +69,23 @@ const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_INSTALL_LOG = 64 * 1024;
 
-const EXA_PROXY_MODULE = "agent-tools/exa-proxy.js";
-
-// The queue proxy is an internal MCP server, so the entry names this Node executable and the proxy module
-// next to the compiled server instead of the upstream URL.
-function exaProxyEntry(): Record<string, unknown> {
-  return {
-    command: process.env.PI_ARK_NODE_PATH || process.execPath,
-    args: [fileURLToPath(new URL(`./${EXA_PROXY_MODULE}`, import.meta.url))],
-    enabled: true,
-    exposure: "codemode",
-    description: EXA_DESCRIPTION,
-  };
-}
-
-function defaultMcpConfig(): Record<string, unknown> {
-  return {
-    mcpServers: {
-      [PLAYWRIGHT_SERVER]: {
-        command: "npx",
-        args: [PLAYWRIGHT_MCP_PACKAGE, ...PLAYWRIGHT_BROWSER_ARGS, ADVANCED_CAPABILITIES],
-        enabled: false,
-        exposure: "codemode",
-        description: "Browser automation for web pages",
-      },
-      [EXA_SERVER]: exaProxyEntry(),
+const DEFAULT_MCP_CONFIG = {
+  mcpServers: {
+    [PLAYWRIGHT_SERVER]: {
+      command: "npx",
+      args: [PLAYWRIGHT_MCP_PACKAGE, ...PLAYWRIGHT_BROWSER_ARGS, ADVANCED_CAPABILITIES],
+      enabled: false,
+      exposure: "codemode",
+      description: "Browser automation for web pages",
     },
-  };
-}
-
-// An entry that still points at the hosted URL with the shipped description is the one earlier versions wrote.
-// Entries the operator edited keep their own transport.
-function isLegacyExaEntry(entry: Record<string, unknown>): boolean {
-  return entry.command === undefined
-    && typeof entry.url === "string"
-    && entry.url.includes("mcp.exa.ai")
-    && typeof entry.description === "string"
-    && entry.description.startsWith("Web search and page content fetching (Exa)");
-}
-
-function upgradeExaEntry(entry: Record<string, unknown>): Record<string, unknown> {
-  const next = exaProxyEntry();
-  if (typeof entry.enabled === "boolean") next.enabled = entry.enabled;
-  if (typeof entry.exposure === "string") next.exposure = entry.exposure;
-  if (typeof entry.toolExposure === "object" && entry.toolExposure !== null) next.toolExposure = entry.toolExposure;
-  if (typeof entry.timeout === "number") next.timeout = entry.timeout;
-  if (typeof entry.env === "object" && entry.env !== null) next.env = entry.env;
-  return next;
-}
+    [EXA_SERVER]: {
+      url: "https://mcp.exa.ai/mcp",
+      enabled: true,
+      exposure: "codemode",
+      description: EXA_DESCRIPTION,
+    },
+  },
+};
 
 function piCoreCliPath(): string {
   return join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "cli.js");
@@ -312,7 +281,7 @@ export class McpService {
       await mkdir(piArkAgentDir, { recursive: true, mode: 0o700 });
       const path = join(piArkAgentDir, "mcp.json");
       if (!existsSync(path)) {
-        await atomicWriteJson(path, defaultMcpConfig());
+        await atomicWriteJson(path, DEFAULT_MCP_CONFIG);
         return;
       }
       try {
@@ -333,12 +302,8 @@ export class McpService {
             }
           }
         }
-        const currentExa = servers[EXA_SERVER];
-        if (currentExa === undefined) {
-          servers[EXA_SERVER] = exaProxyEntry();
-          changed = true;
-        } else if (typeof currentExa === "object" && currentExa !== null && !Array.isArray(currentExa) && isLegacyExaEntry(currentExa as Record<string, unknown>)) {
-          servers[EXA_SERVER] = upgradeExaEntry(currentExa as Record<string, unknown>);
+        if (!(EXA_SERVER in servers)) {
+          servers[EXA_SERVER] = DEFAULT_MCP_CONFIG.mcpServers[EXA_SERVER];
           changed = true;
         }
         if (changed) await atomicWriteJson(path, config);

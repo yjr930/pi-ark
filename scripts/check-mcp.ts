@@ -31,13 +31,10 @@ try {
 
   const exaConfig = config.mcpServers.exa;
   assert.ok(exaConfig, "ensureConfig must write the default exa entry");
-  assert.equal(exaConfig.url, undefined, "the default exa entry must not connect to the hosted server directly");
-  assert.equal(typeof exaConfig.command, "string");
-  assert.match(String((exaConfig.args as string[])[0]), /agent-tools[\\/]exa-proxy\.js$/);
+  assert.equal(exaConfig.url, "https://mcp.exa.ai/mcp");
   assert.equal(exaConfig.enabled, true);
   assert.equal(exaConfig.exposure, "codemode");
   assert.match(String(exaConfig.description), /objective/);
-  assert.match(String(exaConfig.description), /429/, "the exa description must explain how to treat a 429");
 
   const configured = await service.listConfigured();
   const exaEntry = configured.find((server) => server.name === "exa");
@@ -77,27 +74,6 @@ try {
   const migratedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
   assert.deepEqual(migratedConfig.mcpServers.playwright.args, ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless"]);
   assert.ok(migratedConfig.mcpServers.exa, "ensureConfig must add the exa entry to an existing config");
-
-  const legacyExa = {
-    mcpServers: {
-      playwright: { command: "npx", args: ["@playwright/mcp@0.0.85"], enabled: false },
-      exa: {
-        url: "https://mcp.exa.ai/mcp",
-        enabled: false,
-        exposure: "codemode",
-        description: "Web search and page content fetching (Exa). Use for current technical docs, papers and news. web_search_exa requires query and objective: objective names the documents that should rank first and the facts to extract. web_fetch_exa takes urls.",
-      },
-    },
-  };
-  await (await import("node:fs/promises")).writeFile(configPath, JSON.stringify(legacyExa));
-  const upgraded = new McpService();
-  await upgraded.ensureConfig();
-  const upgradedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
-  const upgradedExa = upgradedConfig.mcpServers.exa;
-  assert.equal(upgradedExa.url, undefined, "the shipped hosted-url entry must be upgraded to the queue proxy");
-  assert.equal(typeof upgradedExa.command, "string");
-  assert.equal(upgradedExa.enabled, false, "the upgrade must keep the enabled switch");
-  assert.match(String(upgradedExa.description), /429/);
 
   const trust = JSON.parse(await readFile(join(agentDir, "trust.json"), "utf8")) as Record<string, boolean>;
   const trustedPath = resolve(workspace.path);
