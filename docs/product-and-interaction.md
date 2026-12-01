@@ -142,8 +142,8 @@ Agent 可以通过提问工具向用户提交一个带选项的问题组。阻�
 
 后台问题在 Composer 顶部显示为独立面板，会话继续运行。
 
-- 面板 header 显示 `Questions`、待答数量与 `Close all`；多张卡片纵向排列，超出高度时面板内部滚动。
-- 每张卡片显示编号（形如 `Q3 · Question`）、副标题 `Answer when you have time`、问题与选项。卡片底部提供 `Close` 与 `Send answer`，header 提供关闭图标。
+- 面板默认折叠为一行，显示 `Questions`、待答数量、第一条问题预览与展开箭头，右侧保留 `Close all`。点击标题行展开完整卡片，再点一次收起；收起状态仍可直接关闭全部问题。
+- 展开后每张卡片显示编号（形如 `Q3 · Question`）、副标题 `Answer when you have time`、问题与选项。卡片底部提供 `Close` 与 `Send answer`，header 提供关闭图标；多张卡片纵向排列，超出高度时面板内部滚动。
 - 提交后卡片立即消失。Session 正在运行时，答案先进入 Queue 并标记为 Steering，在当前回合的工具调用结束后生效，排在 Follow-up 消息之前；Session 空闲时，答案立即作为 user message 进入会话。答案消息以 `[问题回答] Q3` 开头。
 - 关闭只移除该问题，Agent 不会收到取消通知；新 message、Stop 和会话回滚都保留后台问题。
 

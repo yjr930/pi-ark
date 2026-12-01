@@ -134,7 +134,7 @@ docs/               产品、架构、使用和集成文档
 | Extensions settings | `apps/web/src/components/ExtensionsSettings.tsx` | 扩展列表、加载状态、注册工具与命令、诊断、安装目录和 Refresh |
 | API client | `apps/web/src/api.ts` | HTTP request、error mapping 和 WebSocket URL |
 | Question card | `apps/web/src/components/QuestionCard.tsx` | 问题卡片、选项选择、自由输入、提交与 Unanswered |
-| Background questions | `apps/web/src/components/BackgroundQuestions.tsx` | Composer 上方的待答后台问题面板、单卡片关闭与全部关闭 |
+| Background questions | `apps/web/src/components/BackgroundQuestions.tsx` | Composer 上方的待答后台问题面板、默认折叠为一行、展开作答、单卡片关闭与全部关闭 |
 | Permalinks | `apps/web/src/permalinks.ts` | Browser URL 与 `pi-ark://` link 的生成和解析 |
 | Appearance | `apps/web/src/appearance.ts` | Theme、reasoning 显示、Markdown 换行与字号的浏览器存储、归一化、启动应用与变更事件 |
 | Typography | `apps/web/src/typography.ts` | 七个字号等级的定义、整体倍率范围与 `--fs-*` 变量应用 |
