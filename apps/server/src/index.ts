@@ -163,6 +163,7 @@ registerMemoryRoutes(app, {
 app.get("/api/settings/global", async () => settings.getGlobal());
 app.get<{ Querystring: { latest?: string } }>("/api/settings/release", async (request) => piCore.info(request.query.latest === "true"));
 app.post("/api/settings/release/update", async () => piCore.update());
+app.post("/api/settings/release/restart", async () => piCore.restartAfterUpdate());
 app.post("/api/settings/release/rollback", async () => piCore.rollback());
 app.get<{ Querystring: { provider: string } }>("/api/settings/models", async (request) => ({ models: settings.getModels(request.query.provider) }));
 app.get("/api/settings/provider-plugins", async () => settings.getProviderPlugins());

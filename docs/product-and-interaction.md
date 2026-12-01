@@ -295,7 +295,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 - Extensions：用户安装的扩展、加载状态、注册工具与命令、诊断和安装目录。
 - Files：dotfile 显示和文本、Markdown 与图片的最大预览大小。
 - Terminal：Server shell profile、自定义程序的绝对路径、附加参数、环境变量、浏览器字体和键盘操作说明。
-- Maintenance：Pi-Ark version、bundled pi core version、install mode、release channel、latest/previous release、install/data/package paths、更新、回退，以及指向稳定 CLI 的完整 Node 调用命令（status、logs 与 restart 等）；Browser cache 显示当前实例与账号的缓存占用的存储大小，并提供 Clear browser cache。
+- Maintenance：Pi-Ark version、bundled pi core version、install mode、release channel、latest/previous release、install/data/package paths、更新、更新步骤与下载进度、回退，以及指向稳定 CLI 的完整 Node 调用命令（status、logs 与 restart 等）；Browser cache 显示当前实例与账号的缓存占用的存储大小，并提供 Clear browser cache。
 - Account：Sign out。
 
 Keep line breaks（按原文换行）默认开启，会话和 Markdown 文件中的普通文本会按原文的单次换行显示。关闭后，同一段落内的普通换行合并显示，空行继续分隔段落。该设置在切换后立即保存并应用到当前页面，刷新后保留选择。
@@ -312,7 +312,7 @@ Provider 状态行显示插件名称，并提供 Disconnect 与 Delete provider�
 
 Settings 默认在选择、切换或输入完成后立即保存，页面底部不提供统一 Save 操作。Theme 在选择时立即预览并写入服务配置；模型 checkbox、default model、default thinking level 和 Agent defaults 在选择后保存。Manage Provider 选择器用于切换当前管理的 Provider，展开后顶部提供搜索框，按 Provider 名称、标识、认证状态和说明匹配输入的字符串。新 Session 的 default 由模型行右侧的星标决定。API key 与 Global system prompt append 需要用户确认，因此 Save 和 Cancel 显示在各自的 section 内。Terminal 的自定义程序、附加参数和环境变量通过 Save shell settings 提交，Cancel 恢复已保存的配置；选择普通 shell profile 且其他字段保持已保存内容时，选择结果立即保存。pi 保存 API key 和 OAuth credential，浏览器接收 credential 状态与来源。使用保存 credential 的 Provider 显示 Disconnect；确认后，Pi-Ark 删除该 credential，并从仍可用的已勾选模型中保留 default，或选择第一个仍可用模型。需要安装实例标识的 subscription login 由 Server 自动生成并复用 Global device ID，页面省略该输入项。同一个 Provider 再次启动 subscription login 时，Server 会取消此前仍在等待的登录，使新的登录 flow 可以继续。
 
-Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release artifact，其中包含经过同一版本检查的 Pi-Ark、pi-coding-agent、pi-ai 和 native dependencies。更新过程保留 Global data 与 Workspace data，并将当前 release 记录为 previous release；POSIX 切换 `current` symlink，Windows 更新 `release-state.json`。Roll back 将当前与上一 release 对调。Web 响应返回后，Server 正常关闭，后台管理器或 Linux systemd 下的 supervisor 从当前 release 重新启动并执行 health check；启动检查失败时恢复 previous release。Maintenance 从相同的 release state 显示 previous release，并提供稳定 CLI 的完整 Node 调用命令。Development checkout 和带 `dev` prerelease 的本机安装会显示 development 状态；development build 不显示 stable update 操作。
+Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release artifact，其中包含经过同一版本检查的 Pi-Ark、pi-coding-agent、pi-ai 和 native dependencies。更新过程保留 Global data 与 Workspace data，并将当前 release 记录为 previous release；POSIX 切换 `current` symlink，Windows 更新 `release-state.json`。点击 Update to `<version>` 打开确认对话框，点击 Update Pi-Ark 后对话框切换为检查、下载、校验、安装和重启五个步骤。下载步骤显示进度条、已下载大小、总大小与百分比；校验和安装步骤显示当前处理的 release 版本。安装完成后对话框停在重启步骤，并显示 Restart now 按钮和「点击后 5 秒重启」的说明。点击 Restart now 后按钮显示 5 秒倒计时，倒计时结束调用重启接口；Server 正常关闭，后台管理器或 Linux systemd 下的 supervisor 从当前 release 重新启动并执行 health check，启动检查失败时恢复 previous release。重启期间对话框显示 Restarting Pi-Ark，页面在新进程响应 `/api/health` 后自动刷新。关闭对话框后，尚未执行的重启在 Maintenance 中以 Restart to update 按钮继续。更新失败时对话框显示失败的步骤与错误信息，并提供 Try again 重新执行。Roll back 将当前与上一 release 对调。Maintenance 从相同的 release state 显示 previous release，并提供稳定 CLI 的完整 Node 调用命令。Development checkout 和带 `dev` prerelease 的本机安装会显示 development 状态；development build 不显示 stable update 操作。
 
 ### Memory
 

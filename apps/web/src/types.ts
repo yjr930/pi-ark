@@ -346,6 +346,19 @@ export interface ModelRefreshResult {
   errors: Array<{ provider: string; message: string }>;
 }
 
+export type ReleaseUpdateStage = "idle" | "checking" | "downloading" | "verifying" | "installing" | "ready" | "restarting";
+
+export interface ReleaseUpdateProgress {
+  stage: ReleaseUpdateStage;
+  message: string;
+  targetVersion?: string;
+  receivedBytes: number;
+  totalBytes: number;
+  log: string[];
+  error?: string;
+  updatedAt: number;
+}
+
 export interface ReleaseInfo {
   version: string;
   coreVersion: string;
@@ -359,6 +372,7 @@ export interface ReleaseInfo {
   latestUrl?: string;
   updateAvailable: boolean;
   updating: boolean;
+  updateProgress?: ReleaseUpdateProgress;
   previousVersion?: string;
   rollbackAvailable: boolean;
   restartScheduled?: boolean;

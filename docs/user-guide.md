@@ -825,7 +825,15 @@ Pi-Ark release 区域显示以下信息：
 - Install path、Global data path、Pi-Ark agent data path 和 pi core package path。
 - Update、rollback、status、logs 和 restart 的完整 Node 调用命令，指向安装目录中的稳定 CLI。
 
-Check for updates 查询 GitHub Releases 的 latest stable release。Update Pi-Ark 下载当前操作系统与 architecture 的完整 artifact，在安装前运行 dependency preflight，保留当前 release 为 `previous`，再切换 `current`。POSIX 使用 symlink 保存 release state，Windows 使用 `release-state.json` 保存绝对路径。Roll back 将 `current` 与 `previous` 对调。两个操作都保留 Global data 与 Workspace data。
+Check for updates 查询 GitHub Releases 的 latest stable release。更新按以下步骤进行：
+
+1. 点击 Update to `<version>`，在确认对话框中点击 Update Pi-Ark。
+2. 对话框显示 Check the latest release、Download the release、Verify the release、Install the release 和 Restart Pi-Ark 五个步骤。下载步骤显示进度条、已下载大小、总大小与百分比。
+3. 安装完成后点击 Restart now。按钮显示 5 秒倒计时，倒计时结束后 Pi-Ark 重启。
+4. 页面在重启期间显示 Restarting Pi-Ark，新版本响应后自动刷新。关闭对话框后，可以在 Maintenance 点击 Restart to update 继续尚未执行的重启。
+5. 更新失败时对话框显示失败的步骤与错误信息，点击 Try again 重新执行。
+
+更新下载当前操作系统与 architecture 的完整 artifact，在安装前运行 dependency preflight，保留当前 release 为 `previous`，再切换 `current`。POSIX 使用 symlink 保存 release state，Windows 使用 `release-state.json` 保存绝对路径。Roll back 将 `current` 与 `previous` 对调。两个操作都保留 Global data 与 Workspace data。
 
 Web 更新或回退的响应返回后，Server 正常关闭。Portable 后台管理器或 Linux 系统安装的 supervisor 从当前 release 重新启动，并请求 `/api/health`；启动检查失败时，管理器恢复 previous release。
 

@@ -656,10 +656,11 @@ Instance-aware CLI 的 `update` command 执行以下流程：
 3. 检查 `RELEASE.json` 的 platform/architecture、必要的 Server/Web 文件、pi SDK import 和 node-pty native module。
 4. 将 release 复制到 `PI_ARK_INSTALL_PREFIX/releases/<version>`。
 5. 保存当前 release 为 `previous`，并写入 `pending-release.json`；POSIX 使用临时 symlink rename 切换 `current`，Windows 使用原子 JSON 替换更新 `release-state.json`。
-6. Web update API 在返回响应后触发 Server 正常关闭，释放 Agent runtime、WebSocket 和 Fastify；portable 后台管理器或 Linux systemd 下的 CLI supervisor 从新的 `current` 启动服务。
-7. CLI supervisor 请求新进程的 `/api/health`；启动检查通过后移除 pending state，检查失败时恢复 previous release 并重新启动。
+6. Web update API 以 `--no-restart` 运行 CLI，把 CLI 的状态行解析为 `updateProgress`（stage、下载字节数与日志），并随 `GET /api/settings/release` 返回；Settings 在更新期间轮询该接口，显示步骤与下载进度。
+7. 用户在对话框点击 Restart now 后，页面等待 5 秒，再请求 `POST /api/settings/release/restart`；服务端确认已安装的 release 处于 ready 状态后，在 500 ms 后触发 Server 正常关闭，释放 Agent runtime、WebSocket 和 Fastify；portable 后台管理器或 Linux systemd 下的 CLI supervisor 从新的 `current` 启动服务。页面轮询 `/api/health`，新进程响应后刷新页面。
+8. CLI supervisor 请求新进程的 `/api/health`；启动检查通过后移除 pending state，检查失败时恢复 previous release 并重新启动。
 
-CLI 在上述阶段输出状态行：检查 latest release、下载（每两秒输出已下载大小）、校验、安装、切换版本和重启。重启等待期间，systemd 路径每五秒输出一次已等待时间，portable 路径在停止与启动阶段每十秒输出一次。
+CLI 在上述阶段输出状态行：检查 latest release、下载（每两秒输出已下载大小）、校验、安装、切换版本和重启。Web 更新只执行到安装，重启由 `/api/settings/release/restart` 触发；Roll back 仍在 Web 响应后等待 5 秒重启。重启等待期间，systemd 路径每五秒输出一次已等待时间，portable 路径在停止与启动阶段每十秒输出一次。
 
 Instance-aware CLI 的 `rollback` command 对调 `current` 与 `previous`，写入 pending release state，并使用相同的健康检查与重启流程。Global data 和 Workspace data 位于 release 目录之外，更新与回退会保留这些数据。Maintenance 与 CLI 共享相同的 release state，页面展示 previous release 和稳定 CLI 的完整 Node 调用命令。
 
@@ -820,8 +821,9 @@ interface TerminalInfo {
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
 | GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
-| GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令和 latest release |
-| POST | `/api/settings/release/update` | 安装并切换到 latest Pi-Ark release |
+| GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令、latest release 和 `updateProgress` |
+| POST | `/api/settings/release/update` | 下载、校验并安装 latest Pi-Ark release，返回时保留运行的 release |
+| POST | `/api/settings/release/restart` | 在用户确认后重启服务，使已安装的 release 生效 |
 | POST | `/api/settings/release/rollback` | 切换到 previous Pi-Ark release |
 | POST/GET/DELETE | `/api/settings/subscription-logins...` | OAuth flow start、poll 和 cancel |
 | POST | `/api/settings/subscription-logins/:flowId/answer` | OAuth prompt answer |
