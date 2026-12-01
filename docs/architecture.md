@@ -73,7 +73,8 @@ docs/               产品、架构、使用和集成文档
 | Global config | `apps/server/src/config.ts` | 配置解析、data directory、共享 preferences 和串行原子写入 |
 | Authentication | `apps/server/src/auth.ts` | scrypt password、持久化 session token 和 cookie |
 | Workspace and Files | `apps/server/src/workspaces.ts` | Workspace registry、目录建议、安全路径、文本与图片预览和文件下载 |
-| Agent runtime | `apps/server/src/agents.ts` | pi Session 生命周期（含资源刷新）、snapshot、snapshot-only client、queue、fork、rollback、attachments、自带工具注册、问题挂起与广播 |
+| Agent runtime | `apps/server/src/agents.ts` | pi Session 生命周期（含资源刷新）、snapshot、snapshot-only client、queue、fork、rollback、attachments、自带工具注册、问题挂起、steering 标记与广播 |
+| Session activity | `apps/server/src/session-activity.ts` | reload 与 compact 的进行中、完成和失败状态，供 snapshot 和 conversation 反馈 |
 | Agent resources | `apps/server/src/resource-loader.ts` | skill 来源表、`skillsOverride`、工作区信任、资源安装提示、MCP、codemode、Provider 插件 extension 和 Session resource loader |
 | Skills | `apps/server/src/skills.ts` | skill 来源扫描、同名冲突、停用过滤、选择保存和空闲 Session 重载 |
 | MCP | `apps/server/src/mcp.ts` | `mcp.json` 初始化、server 列表（含工作区 `.pi/mcp.json`）、启用状态、浏览器运行时状态与安装 |
@@ -376,6 +377,7 @@ Snapshot 包含以下状态：
 - 当前 model 和 thinking level。
 - 可用 thinking levels。
 - Queue。
+- `activity`：当前或最近的 reload、compact 操作状态。
 - `questions`、`backgroundQuestions` 与 `waitingForAnswer`。
 - Rollback 和 restore 状态。
 - Session statistics。
@@ -433,7 +435,7 @@ Queue rebuild 执行以下过程：
 
 ### Fork
 
-Fork 使用单独打开的 SessionManager，并调用 `createBranchedSession(entryId)`。Target 必须是当前 active branch 上已经持久化的 assistant entry。Fork 不要求当前 AgentSession idle，因此 AI working 时可以从更早的已完成 assistant output 创建分支；尚未持久化的流式 output 没有 source entry ID，也不会提供 Fork action。该操作不会移动当前 Session 的活动 leaf，也不会中止原 Session 的 Agent run。新 Session 建立后，浏览器设置名称并切换到新分支。
+Fork 使用单独打开的 SessionManager，并调用 `createBranchedSession(entryId)`。Target 必须是当前 active branch 上已经持久化的 assistant entry。Fork 不要求当前 AgentSession idle，因此 AI working 时可以从更早的已完成 assistant output 创建分支；尚未持久化的流式 output 没有 source entry ID，也不会提供 Fork action。该操作不会移动当前 Session 的活动 leaf，也不会中止原 Session 的 Agent run。新 Session 建立后，AgentService 复制源 Session metadata 中的 `groups`，浏览器设置名称并切换到新分支。
 
 ### Rollback 与 Restore
 
@@ -459,6 +461,8 @@ Server 使用 `SessionManager.getBranch()` 读取当前活动 branch 的完整 e
 
 Web 将 `/compact` 识别为命令并发送 `compact`，不把它作为 prompt 交给模型；命令可以携带 `instructions`，作为摘要的补充要求。AgentService 在 Session 空闲时调用 `AgentSession.compact()`，使用 Session 当前的 model 生成摘要；Session 正在运行或正在压缩时返回 409。压缩使用已有的 `compaction_start` 与 `compaction_end` 事件转发流程，并在完成后递增 update revision、调度一次权威 snapshot。
 
+AgentHandle 持有 `activity`，记录 reload 与 compact 的 `kind`、`status`、`startedAt`、`finishedAt`、`durationMs` 和错误详情。compact 在开始时写入 running；成功 `compaction_end` 带 result 时清除 activity，由持久化的 Compact message 作为最终记录；失败、取消或 aborted 时保留 error activity 与原因。reload 在 `AgentService.reloadSessionResources()` 开始前写入 running，成功后写为 done 并保留，失败时写为 error。`submitPrompt()` 清除已完成或失败的 activity。Snapshot 携带 `activity`，Web 在 conversation 末尾显示同一条进度行；运行中带 spinner，完成后原地更新为结果或 Compact 行。该状态保存在 Session runtime，不写入 pi JSONL。
+
 Server 默认向每个 WebSocket client 发送最新约 100 条 messages。分页起点向前对齐到 user、compaction summary 或 branch summary 边界，避免从一个 turn 的 assistant/tool result 中间开始。Snapshot 使用 `messageNumberOffset` 保存当前 display window 之前的 message 数量，使用 `messageSliceOffset` 保存本次 slice 的全局起点，并使用 `totalDisplayMessages` 保存完整 projection 数量。完整 snapshot 省略 `messageSliceOffset`，Web 用它替换当前列表；带 `messageSliceOffset` 的增量 snapshot 由 Web 追加到已有 messages 之后。这些 numeric fields 只服务于分页与增量投递。每条持久化 projection message 还包含七字符短 `messageId`，格式为 `m` 加六位小写 base36。Server 使用 Session ID 生成 31-bit 奇数 multiplier 与 offset，再对 source entry 在 append-only Session entries 中的固定位置执行一一映射，因此同一 Session 中的 ID 不重复，并且新增 entry 不会改变已有 ID。Session source entry 上限是 10000000，达到上限后新的 prompt 返回错误。点击 Show earlier messages 后，Web 发送 `load-earlier`；Server 将该 client 的 window 起点向前移动一页，并发送扩展后的完整 snapshot。Permalink、sticky User、tool source link 和 target highlighting 使用 `messageId`；Fork 与 Rollback 继续使用 pi source entry ID。
 
 `buildConversationSegments()` 只以 user message 划分 turn；compaction summary、branch summary、assistant message 与 tool result 都保留在当前 AI response 中。每轮 response 的第一个 segment 带 `aiStart` 标记，Web 只在该位置显示一次 AI 头像和 `AI` 标签。分页内容从 response 中间开始时，当前页面中的 response 前缀共同使用一次 `aiStart`。User source message 保留独立的用户头像、`User` 标签、短 Message ID 与操作按钮。每条 User source message 使用包含 header 与 content 的全宽色带；每个 theme 分别提供协调后的 User background、上/下 separator colors 和 User accent color，并保持 User accent 与该 theme 的 AI accent 可区分。色带没有左右 border、圆角或阴影，并延伸到当前 conversation 内容列的左右边界。色带通过上下 separator 及其外侧留白区分相邻内容，并使用左侧、上侧较大的非对称内部 padding。User permalink target 调整上下 separator 与 background，不改变色带外部尺寸。User 与 AI 的 role avatar 和 label 使用更大的尺寸，User 使用独立于 AI accent 的颜色。角色 header 与后续 feed 内容使用独立布局，因此头像不会缩进后续内容。含普通 text 或 image 的 assistant source message 在末尾渲染操作行：完成态显示 Copy Markdown、Fork session 和 Info，流式状态显示 Info；只包含 reasoning 和 toolCall 的 source message 不渲染操作行。Info 控制 source information 与 metrics 的显示。
@@ -467,6 +471,8 @@ Server 默认向每个 WebSocket client 发送最新约 100 条 messages。分�
 - Active turn 将截至最新 tool activity 的连续过程放入带 Running 状态的 run collapse，并在外部保留后续的非工具 assistant output；没有保存状态时，`RunCollapse` 在 active 状态开始时默认展开，其中的 tool details 默认关闭。用户手动改变的 Run、Tool、Reasoning 和 Message Info disclosure 状态写入当前 Session 的 browser cache，并在切换 Session 或刷新页面后恢复。
 - 已完成 tool turn 将最后一条非工具 assistant output 之前的过程放入 run collapse；`RunCollapse` 观察 active→completed 转换并自动折叠并更新缓存状态。permalink target 打开时展开对应 details，已保存的折叠状态不会遮挡目标；用户随后可以手动折叠。
 - Idle 且缺少最后一条非工具 assistant output 的 tool turn 将全部过程放入 run collapse，并追加 warning segment。
+
+Steering user message 由 pi 的 queue 投递。AgentService 在 `queue_update` 中比较旧 Queue 与新 steering texts，记录被投递的文本；随后的 user `message_end` 匹配该文本，并在 entry 写入后的微任务中追加 `pi-ark.steering` custom entry，data 保存目标 user entry ID。`buildSessionDisplayMessages()` 读取该标记，为对应 user message 加上 `steering: true`。`buildConversationSegments()` 不把 steering user message 当作 turn 边界，而是放进当前 AI response；active run 的 RunCollapse 和 completed run 的折叠 segment 都包含它。该 User 块显示 `Steering` 标签、保留 message link、sticky User 与 Rollback，并且不会触发错误的 Response interrupted。未标记的 user message 仍开始新 turn。
 
 Turn renderer 在 segment 渲染前扫描当前页面的 projection messages，并通过 `toolCall.id` 与 tool result 的 `toolCallId` 建立 call/result 对应关系。Renderer 随后按每条 source message 的 content block 顺序生成 text 与 tool feed items。Text item 处理 text、image 和 reasoning；reasoning 使用较小字号与和普通 text 一致的行高。App 从浏览器 appearance 设置读取 `hideReasoning`，并传给 Chat renderer；启用后 renderer 跳过 thinking block 的 DOM 输出，Server snapshot、Session JSONL 和 model context 保持原内容。tool call 与 result 合并成单行折叠项，tool logo 位于 details summary 内，使展开内容与 details 左边界对齐。Completed 使用中性色；Running、Failed、Result 和 Saved 分别使用 theme 的 warning、danger、info 和 saved colors，并且只改变同一层 details 的 border、logo 与 status text。Tool permalink target 使用 details 内侧的 accent 标识，不增加外层 padding、背景或包围框。每个 theme 分别提供 Run palette 与 Tool palette：Run group 使用该 theme 的 tint surface，Tool row 和 Reasoning 使用更中性的 surface，并具有独立的 open surface 与 border color。Paper 的 Run group 使用低饱和 sage-gray tint，Tool row 使用浅白色；dark themes 和 Snow 使用对应 accent 倾向的外层 Run surface 与更亮的中性 Tool surface。Compact 与 branch summary 也使用 tool feed item。Compact 的收起高度为普通 tool row 的 3 倍，并展示压缩前后的用量、估算的上下文组成和压缩耗时。展开 tool item 后先显示 Call/Result 的消息 link 按钮，整段按钮包含 source Message ID 与复制图标；tooltip 使用 portal 到 document body 的 fixed 浮层。页面不展示短 Message ID；User header、sticky User 与 source link 的 aria-label 和复制链接继续使用该 ID。其后显示 arguments、result 或 summary。`buildToolCallGroups()` 接收 `hideReasoning`，在已配对结果的基础上按可见内容对连续的工具调用分组。开启 Hide reasoning 后，隐藏的 thinking block 和独立的 thinking-only assistant message 会保留在原始消息序列中，其前后的连续调用归入同一分组。可见的 Reasoning、普通正文、图片、Compact、branch summary 与独立结果继续中断分组；包含正文或图片的 message 中的 tool calls 保持原有显示。包含 `subagent` 调用的 message 独立显示，并中断前后的连续调用分组；`subagent` 的 summary 使用普通工具行 2 倍的高度，并分成左右两部分：左侧是分支 logo 与 `subagent` 文字，链接到该次委派的第一个子 Session；中间是 1px 竖分割线；右侧显示委派任务标题与状态，点击展开工具参数与结果。`ToolCallSequence` 按单个 call 计数，默认隐藏较早调用并保留最后 3 个，使用 `show more tool calls (N)` / `show fewer tool calls` 切换，N 是本次展开的隐藏调用数量。分组使用首个 source message 与 call 的稳定标识保存 disclosure；早期 message 或 result 的 permalink target 在首次访问时展开分组。Arguments renderer 按顶层 key 分组，使用 heading 样式显示 key，并在下一行显示格式化 value；嵌套 object/array 使用无 JSON braces 和 quotes 的缩进文本。
 
@@ -1039,7 +1045,7 @@ npm run release:build
 
 `check:release-process` 使用隔离 Git repository、bare remote 和受控的 GitHub API 响应，检查构建来源、候选准备、源码修正、中断恢复、tag 冲突、候选安装包复用和正式交付清单；该命令包含在 `check:behavior` 中。
 
-`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。
+`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。`check-steering` 使用真实 SDK Session 与受控模型响应，覆盖 Queue 转为 Steering 后的投递标记、display projection 的 `steering` 标志、Run 内分段，以及 reload activity 的 running 与 done snapshot。
 
 `check:setup` 检查 setup 的参数与环境变量、TLS certificate、密码摘要与 HTTPS。`check:platform` 检查平台默认路径、release state、staging 与路径迁移。`check:release -- <artifact-dir>` 使用解压后的原生 artifact 执行 portable 安装 smoke，并确认服务重启后已有 auth cookie 仍有效；设置 `PI_ARK_SMOKE_ROLLBACK=1` 后还会覆盖版本切换与 rollback 的数据保留，Release workflow 使用该设置。
 
@@ -1053,4 +1059,4 @@ npm run release:build
 
 `check:terminal` 将对应的服务源码转为 JavaScript，再以独立 Node 进程使用临时配置与实际 PTY；该进程沿用安装版的 helper 启动方式，并在超时后清理进程树。该检查覆盖 Terminal 默认配置、合法与非法设置、旧 preferences 保存、跨平台 shell 解析、中文输入输出、多 Tab 隔离、断连继续运行、offset 增量回放、自然退出保留与关闭清理；该脚本也包含在 `check:behavior` 中。`check:terminal-appearance` 检查字体默认值、历史默认列表迁移、自定义字体、偏好事件与存储失败时的行为。`check:terminal-ui` 使用 `PI_ARK_CHECK_URL` 和 `PI_ARK_CHECK_WORKSPACE` 指定的独立 HTTPS 实例与工作目录，创建检查所需的临时 Workspace，并检查 Terminal 的浏览器交互。Terminal、Settings、Markdown 与完整 UI 检查的截图默认写入项目的 `.tmp/`，也可通过 `PI_ARK_CHECK_SCREENSHOT_DIR` 指定截图目录。
 
-Behavior scripts 覆盖 conversation segmentation、Session snapshot/UI state/Session list cache 与占用统计、流式 message_update 压缩与增量 snapshot 合并、running Session snapshot 预取、Server display pagination、active Session Fork、attachments、OAuth flow、模型偏好与 credential 断开、Provider 插件解析与模型映射、Provider 实例创建与删除、Session actions、system prompt、删除命令识别与审批原因文本、Workspace Files schema、preview 和 download metadata、WebSocket 心跳与重连等待时间、手动 compact 命令解析。Chromium script 覆盖主要页面交互、dialog、rollback、permalink、首次 loading snapshot、缓存 Session 的即时显示与后台更新、刷新后的 IndexedDB Session 列表、draft/attachment/disclosure 恢复、running Session 预取后的立即打开、Browser cache 存储大小与清理、连接中断后的自动重连与草稿和阅读位置保持、`/` 候选中插入内置 compact 命令、dark theme fold contrast、earlier message 加载、tool details、interrupted warning、Files 图片/超限下载、模型 checkbox/default 和 Settings 自动保存。
+Behavior scripts 覆盖 conversation segmentation、Session snapshot/UI state/Session list cache 与占用统计、流式 message_update 压缩与增量 snapshot 合并、running Session snapshot 预取、Server display pagination、active Session Fork 与 group 继承、steering 投递标记、reload activity、attachments、OAuth flow、模型偏好与 credential 断开、Provider 插件解析与模型映射、Provider 实例创建与删除、Session actions、system prompt、删除命令识别与审批原因文本、Workspace Files schema、preview 和 download metadata、WebSocket 心跳与重连等待时间、手动 compact 命令解析。Chromium script 覆盖主要页面交互、dialog、rollback、permalink、首次 loading snapshot、缓存 Session 的即时显示与后台更新、刷新后的 IndexedDB Session 列表、draft/attachment/disclosure 恢复、running Session 预取后的立即打开、Browser cache 存储大小与清理、连接中断后的自动重连与草稿和阅读位置保持、`/` 候选中插入内置 compact 命令、dark theme fold contrast、earlier message 加载、tool details、interrupted warning、Files 图片/超限下载、模型 checkbox/default 和 Settings 自动保存。

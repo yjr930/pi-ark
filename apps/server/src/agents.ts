@@ -9,7 +9,8 @@ import { getSessionMetadata, listSessionGroups, removeSessionMetadata, setSessio
 import { createGlobalSettingsManager, type SettingsService } from "./settings.js";
 import { saveAttachments, type IncomingAttachment, type SavedAttachment } from "./attachments.js";
 import { createReadPiArkLinkTool, READ_PI_ARK_LINK } from "./agent-tools/read-pi-ark-link.js";
-import { buildSessionDisplayMessages, MAX_SESSION_MESSAGES, resolveDisplayMessageIndex } from "./session-display.js";
+import { buildSessionDisplayMessages, MAX_SESSION_MESSAGES, resolveDisplayMessageIndex, STEERING_MESSAGE_TYPE } from "./session-display.js";
+import type { SessionActivity, SessionActivityKind, SessionActivityStatus } from "./session-activity.js";
 import { SessionReader } from "./session-reader.js";
 import type { WorkspaceService } from "./workspaces.js";
 import { COMPACTION_TIMING_TYPE, type CompactionTiming } from "./compaction-stats.js";
@@ -79,6 +80,8 @@ interface AgentHandle {
   errorMessage?: string;
   compactionStartedAt?: number;
   streamingMessage?: Extract<AgentSessionEvent, { type: "message_update" }>["message"];
+  activity?: SessionActivity;
+  steeringDeliveries: Array<{ text: string; at: number }>;
 }
 
 function send(socket: WebSocket, payload: unknown): void {
@@ -134,10 +137,13 @@ function rollbackTargetEntryId(branch: ReturnType<SessionManager["getBranch"]>, 
   return latestMessageId;
 }
 
-function userMessageText(message: unknown): string {
+function messageContentText(message: unknown): string {
   const content = typeof message === "object" && message !== null && "content" in message ? message.content : undefined;
-  const text = typeof content === "string" ? content : Array.isArray(content) ? content.flatMap((block) => block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string" ? [block.text] : []).join("\n\n") : "";
-  return text.split("\n\nAttached files:\n", 1)[0].trim();
+  return typeof content === "string" ? content : Array.isArray(content) ? content.flatMap((block) => block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string" ? [block.text] : []).join("\n\n") : "";
+}
+
+function userMessageText(message: unknown): string {
+  return messageContentText(message).split("\n\nAttached files:\n", 1)[0].trim();
 }
 
 function isRollbackMarkerData(data: unknown): data is RollbackMarkerData {
@@ -267,8 +273,10 @@ export class AgentService {
     const forkManager = SessionManager.open(sourcePath, sessionDirectory);
     const path = forkManager.createBranchedSession(entryId);
     if (!path) throw new Error("Session storage is unavailable");
+    const groups = (await getSessionMetadata(workspace))[sessionId]?.groups || [];
     const forked = await this.instantiate(workspace, SessionManager.open(path, sessionDirectory));
     if (handle.session.sessionName) forked.session.setSessionName(`${handle.session.sessionName} (fork)`);
+    if (groups.length) await setSessionMetadata(workspace, forked.session.sessionId, { groups });
     return { id: forked.session.sessionId };
   }
 
@@ -384,6 +392,7 @@ export class AgentService {
     const running = this.handles.get(this.key(workspace, sessionId));
     if (running) this.assertRuntimeAvailable(running);
     running?.session.clearQueue();
+    if (running) running.steeringDeliveries = [];
     await Promise.all([this.subagents.stop(workspace, sessionId), running && !running.session.isIdle ? running.session.abort() : Promise.resolve()]);
     await this.opening.get(this.key(workspace, sessionId));
     const sessionDir = await ensureWorkspaceState(workspace);
@@ -396,6 +405,7 @@ export class AgentService {
       await handle.resourceReload?.catch(() => undefined);
       this.broadcast(handle, { type: "session-deleted" });
       handle.session.clearQueue();
+      handle.steeringDeliveries = [];
       await this.settleQuestions(handle, "deleted");
       this.settleApprovals(handle, "deleted");
       if (!handle.session.isIdle) await handle.session.abort();
@@ -450,6 +460,10 @@ export class AgentService {
 
   private async submitPrompt(handle: AgentHandle, text: string, attachments: IncomingAttachment[]): Promise<void> {
     if (handle.session.sessionManager.getEntries().length >= MAX_SESSION_MESSAGES) throw Object.assign(new Error(`Session message limit is ${MAX_SESSION_MESSAGES}`), { statusCode: 409 });
+    if (handle.activity && handle.activity.status !== "running") {
+      handle.activity = undefined;
+      this.scheduleSnapshot(handle);
+    }
     await this.settleQuestions(handle, "user_prompt", (pending) => pending.mode === "blocking");
     const saved = attachments.length ? await saveAttachments(handle.workspace, handle.session.sessionId, attachments) : [];
     const attachmentNote = saved.length ? `\n\nAttached files:\n${saved.map((attachment) => `- ${attachment.name}: ${attachment.path}`).join("\n")}` : "";
@@ -706,6 +720,7 @@ export class AgentService {
       const handle = await this.getOrOpen(workspace, sessionId);
       await this.withRuntimeOperation(handle, async () => {
         handle.session.clearQueue();
+        handle.steeringDeliveries = [];
         await this.settleQuestions(handle, "aborted", (pending) => pending.mode === "blocking");
         this.settleApprovals(handle, "aborted");
         await Promise.all([stopping, handle.session.isIdle ? Promise.resolve() : handle.session.abort()]);
@@ -719,9 +734,14 @@ export class AgentService {
     await this.withRuntimeOperation(handle, async () => {
       if (!handle.session.isIdle) throw Object.assign(new Error("Stop the running task before compacting the context."), { statusCode: 409 });
       if (handle.session.isCompacting) throw Object.assign(new Error("This Session is already compacting."), { statusCode: 409 });
-      await handle.session.compact(instructions?.trim() || undefined);
-      handle.updateRevision += 1;
-      this.scheduleSnapshot(handle);
+      this.beginActivity(handle, "compact");
+      try {
+        await handle.session.compact(instructions?.trim() || undefined);
+        handle.updateRevision += 1;
+      } catch (error) {
+        this.finishActivity(handle, "compact", "error", error instanceof Error ? error.message : "Compaction failed");
+        throw error;
+      }
     });
   }
 
@@ -749,7 +769,14 @@ export class AgentService {
     if (this.subagents.store.state(workspace, sessionId).origin) throw Object.assign(new Error("Reload resources from the parent Session"), { statusCode: 409 });
     this.assertRuntimeAvailable(handle);
     if (!this.canReloadResources(handle)) throw Object.assign(new Error("Wait for the session and queue to finish, and resolve pending questions and approvals before reloading"), { statusCode: 409 });
-    await this.reloadRuntime(handle);
+    this.beginActivity(handle, "reload");
+    try {
+      await this.reloadRuntime(handle);
+      this.finishActivity(handle, "reload", "done");
+    } catch (error) {
+      this.finishActivity(handle, "reload", "error", error instanceof Error ? error.message : "Reload failed");
+      throw error;
+    }
   }
 
   private async reloadRuntime(handle: AgentHandle): Promise<void> {
@@ -766,6 +793,7 @@ export class AgentService {
     await this.shutdownSession(previous, "reload");
     previous.dispose();
     handle.session = replacement.session;
+    handle.steeringDeliveries = [];
     handle.systemPromptAppend = replacement.systemPromptAppend;
     // A shutdown handler may have saved state to the shared SessionManager.
     replacement.session.refreshContext();
@@ -914,6 +942,7 @@ export class AgentService {
       runtimeId: randomUUID(),
       statusRevision: 0,
       updateRevision: 0,
+      steeringDeliveries: [],
     };
     handle.unsubscribe = session.subscribe((event) => this.onEvent(handle, event));
     this.handles.set(this.key(workspace, session.sessionId), handle);
@@ -925,19 +954,28 @@ export class AgentService {
   private onEvent(handle: AgentHandle, event: AgentSessionEvent): void {
     if (event.type === "queue_update") {
       if (handle.rebuildingQueue) return;
+      this.recordSteeringDeliveries(handle, event.steering);
       this.syncQueue(handle, event.steering, event.followUp);
       this.publishQueueState(handle);
       return;
     }
-    if (event.type === "compaction_start") handle.compactionStartedAt = performance.now();
-    else if (event.type === "compaction_end") {
+    if (event.type === "compaction_start") {
+      handle.compactionStartedAt = performance.now();
+      if (handle.activity?.kind !== "compact" || handle.activity.status !== "running") this.beginActivity(handle, "compact");
+    } else if (event.type === "compaction_end") {
       const startedAt = handle.compactionStartedAt;
       handle.compactionStartedAt = undefined;
-      if (event.result && !event.aborted && startedAt !== undefined) {
-        const entry = [...handle.session.sessionManager.getBranch()].reverse().find((item) => item.type === "compaction");
-        if (entry?.type === "compaction" && entry.summary === event.result.summary) handle.session.sessionManager.appendCustomEntry(COMPACTION_TIMING_TYPE, { compactionEntryId: entry.id, durationMs: Math.max(0, Math.round(performance.now() - startedAt)), reason: event.reason } satisfies CompactionTiming);
-      }
+      if (event.result && !event.aborted) {
+        if (startedAt !== undefined) {
+          const entry = [...handle.session.sessionManager.getBranch()].reverse().find((item) => item.type === "compaction");
+          if (entry?.type === "compaction" && entry.summary === event.result.summary) handle.session.sessionManager.appendCustomEntry(COMPACTION_TIMING_TYPE, { compactionEntryId: entry.id, durationMs: Math.max(0, Math.round(performance.now() - startedAt)), reason: event.reason } satisfies CompactionTiming);
+        }
+        this.clearActivity(handle, "compact");
+      } else if (event.aborted) this.finishActivity(handle, "compact", "error", "Compaction stopped");
+      else if (event.errorMessage) this.finishActivity(handle, "compact", "error", event.errorMessage);
+      else this.finishActivity(handle, "compact", "error", "Compaction failed");
     }
+    if (event.type === "message_end" && event.message.role === "user") this.markDeliveredSteering(handle, event.message);
     if (event.type === "agent_start") {
       handle.pendingError = undefined;
       this.setRuntimeStatus(handle, "running");
@@ -984,6 +1022,25 @@ export class AgentService {
     }, 0);
   }
 
+  private beginActivity(handle: AgentHandle, kind: SessionActivityKind): void {
+    handle.activity = { id: randomUUID(), kind, status: "running", startedAt: Date.now() };
+    this.scheduleSnapshot(handle);
+  }
+
+  private finishActivity(handle: AgentHandle, kind: SessionActivityKind, status: Exclude<SessionActivityStatus, "running">, detail?: string): void {
+    const activity = handle.activity;
+    if (!activity || activity.kind !== kind || activity.status !== "running") return;
+    const finishedAt = Date.now();
+    handle.activity = { ...activity, status, ...(detail ? { detail } : {}), finishedAt, durationMs: Math.max(0, finishedAt - activity.startedAt) };
+    this.scheduleSnapshot(handle);
+  }
+
+  private clearActivity(handle: AgentHandle, kind: SessionActivityKind): void {
+    if (!handle.activity || handle.activity.kind !== kind) return;
+    handle.activity = undefined;
+    this.scheduleSnapshot(handle);
+  }
+
   private syncQueue(handle: AgentHandle, steering: readonly string[], followUp: readonly string[]): void {
     const remaining = [...handle.queue];
     const take = (mode: QueueItemMode, text: string): QueueItem => {
@@ -992,6 +1049,38 @@ export class AgentService {
       return { id: randomUUID(), mode, text, images: [] };
     };
     handle.queue = [...steering.map((text) => take("steering", text)), ...followUp.map((text) => take("followUp", text))];
+  }
+
+  /** Remember which queued steering texts are no longer queued, before the delivered user message arrives. */
+  private recordSteeringDeliveries(handle: AgentHandle, steering: readonly string[]): void {
+    const remaining = new Map<string, number>();
+    for (const text of steering) remaining.set(text, (remaining.get(text) || 0) + 1);
+    const now = Date.now();
+    for (const item of handle.queue) {
+      if (item.mode !== "steering") continue;
+      const count = remaining.get(item.text) || 0;
+      if (count > 0) { remaining.set(item.text, count - 1); continue; }
+      handle.steeringDeliveries.push({ text: item.text, at: now });
+    }
+    handle.steeringDeliveries = handle.steeringDeliveries.filter((delivery) => now - delivery.at <= 10_000);
+  }
+
+  /** Mark a delivered steering user message so the conversation keeps it inside the active run. */
+  private markDeliveredSteering(handle: AgentHandle, message: Extract<AgentSessionEvent, { type: "message_end" }>["message"]): void {
+    if (handle.steeringDeliveries.length === 0) return;
+    const text = messageContentText(message);
+    const index = handle.steeringDeliveries.findIndex((delivery) => delivery.text === text && Date.now() - delivery.at <= 10_000);
+    if (index < 0) return;
+    handle.steeringDeliveries.splice(index, 1);
+    queueMicrotask(() => {
+      if (handle.closing) return;
+      const manager = handle.session.sessionManager;
+      const entry = [...manager.getBranch()].reverse().find((item) => item.type === "message" && item.message === message);
+      if (!entry) return;
+      manager.appendCustomEntry(STEERING_MESSAGE_TYPE, { entryId: entry.id });
+      handle.displayMessages = undefined;
+      this.scheduleSnapshot(handle);
+    });
   }
 
   private queueState(handle: AgentHandle, confirmedOperationId?: string) {
@@ -1085,6 +1174,7 @@ export class AgentService {
         thinkingLevel: handle.session.thinkingLevel,
         availableThinkingLevels: handle.session.getAvailableThinkingLevels(),
         queue: handle.queue.map(({ id, mode, text }) => ({ id, mode, text })),
+        activity: client.leafEntryId || !handle.activity ? undefined : { ...handle.activity },
         questions: deriveQuestionGroups(messages).filter((group) => group.mode === "blocking"),
         backgroundQuestions: client.leafEntryId ? [] : this.backgroundQuestions(handle),
         approvals: client.leafEntryId ? [] : [...handle.pendingApprovals.values()].map((pending) => pending.request),

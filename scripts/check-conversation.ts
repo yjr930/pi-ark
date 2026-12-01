@@ -147,6 +147,29 @@ assert.equal(buildToolCallGroups(backgroundTurn, new Set()).every((group) => gro
 const mixedBackgroundGroup = buildToolCallGroups([{ role: "assistant", content: [backgroundCall("bg-2"), { type: "toolCall", id: "read-2", name: "read", arguments: { path: "README.md" } }] }], new Set());
 assert.equal(mixedBackgroundGroup[0].type === "tools" && mixedBackgroundGroup[0].calls.length, 1);
 assert.equal(mixedBackgroundGroup[0].type === "tools" && mixedBackgroundGroup[0].calls[0].id, "read-2");
+const steeringRun: AgentMessage[] = [
+  { role: "user", content: "Start the task", timestamp: 1 },
+  { role: "assistant", content: [{ type: "text", text: "Working" }, { type: "toolCall", id: "steer-read", name: "read", arguments: { path: "README.md" } }], timestamp: 2 },
+  { role: "toolResult", toolName: "read", toolCallId: "steer-read", content: [{ type: "text", text: "contents" }], timestamp: 3 },
+  { role: "user", content: "Also check the tests", steering: true, timestamp: 4 },
+  { role: "assistant", content: [{ type: "toolCall", id: "steer-bash", name: "bash", arguments: { command: "pwd" } }], timestamp: 5 },
+  { role: "toolResult", toolName: "bash", toolCallId: "steer-bash", content: [{ type: "text", text: "/workspace" }], timestamp: 6 },
+  { role: "assistant", content: [{ type: "text", text: "Both checks are done" }], timestamp: 7 },
+];
+const steeringSegments = buildConversationSegments(steeringRun, false);
+assert.deepEqual(steeringSegments.map((segment) => segment.type), ["message", "collapsed", "message"]);
+assert.equal(steeringSegments.some((segment) => segment.type === "warning"), false);
+assert.equal(steeringSegments[1].type === "collapsed" && steeringSegments[1].messages.some((message) => message.steering === true), true);
+const activeSteeringSegments = buildConversationSegments(steeringRun.slice(0, 6), true);
+assert.equal(activeSteeringSegments.some((segment) => segment.type === "warning"), false);
+assert.equal(activeSteeringSegments[1].type === "collapsed" && activeSteeringSegments[1].messages.some((message) => message.steering === true), true);
+const followUpAfterInterrupted = buildConversationSegments([
+  { role: "user", content: "Start", timestamp: 1 },
+  { role: "assistant", content: [{ type: "toolCall", id: "interrupted", name: "read", arguments: { path: "README.md" } }], timestamp: 2 },
+  { role: "toolResult", toolName: "read", toolCallId: "interrupted", content: [{ type: "text", text: "partial" }], timestamp: 3 },
+  { role: "user", content: "Try again", timestamp: 4 },
+], false);
+assert.equal(followUpAfterInterrupted.some((segment) => segment.type === "warning"), true);
 const time = (minute: number) => new Date(1700000000000 + minute * 60000).toISOString();
 const task = (sessionId: string, state: SubagentRun["tasks"][number]["state"], updatedAt?: string): SubagentRun["tasks"][number] => ({ sessionId, sessionLink: `pi-ark://workspace/check/session/${sessionId}`, title: `Agent ${sessionId}`, task: "Inspect files", expectedResult: "Report", references: [], state, updatedAt });
 const run = (id: string, createdAt: string, tasks: SubagentRun["tasks"]): SubagentRun => ({ version: 1, id, createdAt, tasks, parentSessionId: "parent", parentLink: "pi-ark://workspace/check/session/parent", toolCallId: id, revision: 1, model: { provider: "fixture", id: "model" }, thinkingLevel: "off", tools: [], systemPromptAppend: "" });

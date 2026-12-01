@@ -105,6 +105,8 @@ Server 初始 snapshot 默认只包含最新约 100 条 messages，并提供完�
 
 没有 message 的 Session 显示欢迎内容和 composer。发送 message 后，user message 通过流式 event 立即进入 conversation；Server 在 message 持久化完成后发送权威 snapshot。会话状态栏左侧依次显示标题、编辑标题按钮和状态；标题组不占用剩余空间；标题使用实际文字宽度并受当前 max-width 限制，编辑按钮紧跟标题。右侧只显示 context 百分比数字和 Session information。复制 Session URL 与 conversation width 选项位于 Session information panel。状态在连接、加载、重连、工作、运行工具和就绪之间变化。会话连接中断后，状态显示 `Reconnecting…`，页面按 500 ms 起步、逐次翻倍、上限 10 秒的间隔自动重连，成功后显示最新的 conversation 内容，composer 草稿和阅读位置保持原样。Server 以 1008 关闭连接并拒绝重连时，状态显示 `Disconnected`；`Disconnected` 和其他错误状态使用完整红灯，并增加红色系底色和边框；移动端只省略过长的状态文字，不裁切红灯。移动端 Chat 主列始终限制在 viewport 内，header、conversation、sticky User row、Running 和 composer 不产生页面横向溢出。存在等待作答的问题时，状态显示 `Waiting for answer`；存在等待审批的删除命令时，状态显示 `Waiting for approval`。
 
+通过 steering 投递的 user prompt 属于当前 AI run，不开始新的 turn。该 User 块显示在当前 Run 的折叠区域内，并带 `Steering` 标签；它保留 User header、message link copy、sticky User 与可用的 Rollback。Run 完成后折叠该区域，展开后仍可查看 steering prompt。steering prompt 不会让上一段输出显示 `Response interrupted`；真正的运行中断仍显示该提示。
+
 每个 turn 的 User 内容显示为一条独立的全宽色带，并保留用户头像、`User` 标签、短 Message ID、内部链接与 Rollback。User 色带使用与 conversation 和 AI feed 有区分的 theme background，只有上、下 separator，没有左右 border、圆角或阴影；色带延伸到当前 conversation 内容列的左右边界。上下 separator 的外侧保留更大的垂直间距。色带内部使用非对称 padding，其中左侧和上侧的留白大于右侧和下侧。Ark Dark、Graphite、Midnight、Paper 和 Snow 分别使用与自身背景和 AI accent 协调的 User palette；User accent 与 AI accent 保持可区分。User 与 AI 的头像和名称都使用更大的尺寸。该轮 AI response 只在开头显示一次 AI 头像和 `AI` 标签，后续 text、image、reasoning、tool 与 Compact items 按原始顺序连续排列。User 与 AI 的角色头像只占用 header 行，后续 feed 内容继续使用 conversation 的完整宽度。
 
 正在执行的 turn 将 commentary、tool call 和 tool result 放入带 Running 状态和工具消息数量的 run collapse。没有该 Session 的已保存 disclosure 状态时，Running 默认展开，最新的非工具 assistant output 保持可见。Agent settled 后，该 run collapse 自动折叠并显示用时和工具消息数量，最后一条非工具内容保持展开。用户随后手动改变的折叠状态在 Session 切换后恢复。
@@ -204,7 +206,15 @@ Composer 的最大宽度固定为 Compact 宽度。Compact、Wide 和 Full 只�
 
 Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩展命令列表、`$` 打开 MCP server 列表、`@` 打开当前 Workspace 的文件列表。候选按关键词匹配，`$server/` 继续列出该 server 的工具。弹层显示在 composer 上方，ArrowUp 与 ArrowDown 移动选择，Enter 或 Tab 插入，Esc 关闭，鼠标点击也可以插入。列表开头依次显示内置命令 `/compact` 和 `/reload`。输入 `/compact` 并按 Enter 会立即压缩当前 Session 的上下文，命令后面可以附带一段文字来补充摘要要求。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。文件候选在停止输入 120 毫秒后请求 Server，列表超过上限时弹层底部提示细化关键词。MCP 候选先读取配置文件，直接列出已启用的 server，同时在后台连接 server 补齐工具列表；输入 `server/` 时如果工具列表尚未就绪，弹层显示 Searching。
 
-`/reload` 用于当前空闲的主 Session。选中候选并插入后，再按 Enter 提交，命令不接受参数。这项会话操作不产生模型回合。请求期间，标题旁显示 `Reloading session resources…`；完成后短暂显示 `Session resources reloaded` 或失败原因。Session 还有待处理事项（活动回合、队列消息或待答问题）时，页面提示处理后重试。
+`/reload` 用于当前空闲的主 Session。选中候选并插入后，再按 Enter 提交，命令不接受参数。这项会话操作不产生模型回合。请求期间，conversation 末尾立即出现 `Reloading session resources` 进度行，标题旁同时显示 `Reloading session resources…`；完成后进度行更新为 `Session resources reloaded` 并显示耗时，标题旁短暂显示结果。失败时进度行显示 `Reload failed` 和原因。Session 还有待处理事项（活动回合、队列消息或待答问题）时，页面提示处理后重试。
+
+### Session 操作进度
+
+`/compact`、`/reload` 和 SDK 自动触发的 compaction 在 conversation 末尾使用同一条 Session activity 行提供进度。
+
+- compact 开始时显示 `Compacting context` 与 spinner；完成后该行由 Compact 行替代，Compact 行继续展示压缩摘要、token 用量和耗时。失败或取消时显示 `Compaction failed` 或 `Compaction stopped` 和原因，保留到下一次发送 message。
+- reload 开始时显示 `Reloading session resources` 与 spinner；完成后更新为 `Session resources reloaded` 和耗时，失败时显示 `Reload failed` 和原因。结果行保留到下一次发送 message。
+- activity 由 Server 放进 snapshot，所有已连接 client 看到同一状态；页面刷新或重新连接后，运行中的操作继续显示进度。compact 的最终记录是持久化的 Compact message；reload 的最终记录保留在当前 Session runtime 中。
 
 发出请求时，Composer 清除命令并保留待发送的附件。请求期间可以继续编辑草稿。成功后，Composer 使 `/` 和 `$` 的候选缓存失效，下次使用对应的候选列表时重新读取资源。
 
@@ -231,7 +241,7 @@ Session 正在运行时，新 message 默认进入 Follow-up queue。Web 在提�
 含普通 text 或 image 的已完成 assistant item 在内容末尾默认提供以下操作；只包含 reasoning 和 toolCall 的 message 不显示操作行。Info 展开的信息栏显示 model、context 使用百分比、`I/input token`、`O/output token`、source Message ID 和内部链接：
 
 - Copy Markdown：复制 assistant response 的文字 Markdown。
-- Fork session：从该 response 对应的 session entry 创建新分支，并要求输入新 Session 名称。AI working 时，已经完成并持久化的旧 assistant response 仍可 Fork；原 Session 继续运行。
+- Fork session：从该 response 对应的 session entry 创建新分支，并要求输入新 Session 名称。新 Session 自动继承原 Session 的全部 Session groups。AI working 时，已经完成并持久化的旧 assistant response 仍可 Fork；原 Session 继续运行。
 - Info：展开或折叠该 source message 的信息栏。
 
 ### Rollback 与 Restore

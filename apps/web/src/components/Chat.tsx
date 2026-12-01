@@ -1,6 +1,6 @@
 import { FormEvent, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ClipboardEvent as ReactClipboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
 import { api, websocketUrl } from "../api";
 import { connectionWatchdogIntervalMs, isConnectionStale, reconnectDelay } from "../connection-retry";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../conversation";
@@ -8,7 +8,7 @@ import { formatMessageTime } from "../message-time";
 import { internalMessageLink, internalSessionLink, sessionPermalink } from "../permalinks";
 import { cacheSessionSnapshot, cacheSessionUiState, getCachedSessionSnapshot, getCachedSessionUiState, sessionCacheKey, type CachedSessionAttachment } from "../session-cache";
 import { applyAssistantUpdate, mergeAgentSnapshot, type AssistantUpdate } from "../streaming";
-import type { AgentMessage, AgentSnapshot, ContentBlock, QueuedMessage, QueueState, QuestionAnswer, QuestionGroupState, SessionInfo, SessionModelOption, SessionRuntimeStatus, SubagentRun, ToolApprovalRequest, Workspace } from "../types";
+import type { AgentMessage, AgentSnapshot, ContentBlock, QueuedMessage, QueueState, QuestionAnswer, QuestionGroupState, SessionActivity, SessionInfo, SessionModelOption, SessionRuntimeStatus, SubagentRun, ToolApprovalRequest, Workspace } from "../types";
 import { Markdown } from "./Markdown";
 import { NameDialog } from "./NameDialog";
 import { Select } from "./Select";
@@ -230,6 +230,17 @@ function compactDuration(durationMs: number | undefined): string {
   return `${Math.floor(durationMs / 60_000)}m ${Math.round(durationMs % 60_000 / 1000)}s`;
 }
 
+function SessionActivityRow({ activity }: { activity: SessionActivity }) {
+  const running = activity.status === "running";
+  const error = activity.status === "error";
+  const label = activity.kind === "reload" ? running ? "Reloading session resources" : error ? "Reload failed" : "Session resources reloaded" : running ? "Compacting context" : error ? "Compaction failed" : "Context compacted";
+  return <div className={`session-activity ${activity.kind} ${activity.status}`} role="status" aria-live="polite">
+    <span className="session-activity-icon">{running ? <LoaderCircle size={15} className="session-activity-spinner" /> : error ? <TriangleAlert size={15} /> : activity.kind === "reload" ? <RefreshCw size={15} /> : <Check size={15} />}</span>
+    <div className="session-activity-copy"><strong>{label}</strong>{activity.detail && <span>{activity.detail}</span>}</div>
+    {!running && activity.durationMs !== undefined && <span className="session-activity-duration">{compactDuration(activity.durationMs)}</span>}
+  </div>;
+}
+
 function CompactOverview({ message }: { message: AgentMessage }) {
   const stats = message.compaction;
   const estimate = (tokens: number | undefined) => tokens === undefined ? "—" : `≈${Math.round(tokens)}`;
@@ -300,6 +311,7 @@ function FeedMessage({ message, hiddenCalls, idByMessage, resultByCall, targetMe
   if (message.role === "compactionSummary" || message.role === "branchSummary") { const stateKey = `tool:${messageIdentity}`; return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message ${target ? "permalink-target" : ""}`}><ToolFeedItem summaryMessage={message} messageId={messageId} target={target} stateKey={stateKey} disclosureOpen={disclosures[stateKey]} onDisclosureChange={onDisclosureChange} onImageOpen={onImageOpen} onCopyLink={onCopyLink} /></article>; }
   if (message.role === "toolResult") { if (message.toolName === "question_background") return null; const stateKey = `tool:${messageIdentity}`; return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message ${target ? "permalink-target" : ""}`}><ToolFeedItem result={message} messageId={messageId} target={target} stateKey={stateKey} disclosureOpen={disclosures[stateKey]} onDisclosureChange={onDisclosureChange} onImageOpen={onImageOpen} onCopyLink={onCopyLink} /></article>; }
   const isUser = message.role === "user";
+  const isSteering = isUser && message.steering === true;
   const hasText = hasTextFeedContent(message);
   const showAssistantFooter = hasAssistantFooterContent(message);
   const contentBlocks = blocks(message.content).map((block, index) => {
@@ -310,7 +322,7 @@ function FeedMessage({ message, hiddenCalls, idByMessage, resultByCall, targetMe
     return null;
   });
   if (message.role === "assistant" && !hasText && contentBlocks.every((block) => block === null)) return null;
-  if (isUser) return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message feed-user message-user ${target ? "permalink-target" : ""}`}><div className="feed-user-header"><div className="feed-user-identity"><div className="feed-user-avatar"><UserRound size={16} /></div><div className="feed-user-label">{roles.user}</div></div><div className="feed-user-actions"><MessageLinkButton messageId={messageId} onCopyLink={onCopyLink} />{canRollback && rollbackTargetId && <button type="button" className="icon-tooltip" aria-label="Roll back latest message" data-tooltip="Roll back latest message" onClick={() => onRollback(rollbackTargetId)}><RotateCcw size={13} /></button>}</div></div><div className="feed-message-content">{contentBlocks}</div></article>;
+  if (isUser) return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message feed-user message-user ${isSteering ? "steering" : ""} ${target ? "permalink-target" : ""}`}><div className="feed-user-header"><div className="feed-user-identity"><div className="feed-user-avatar"><UserRound size={16} /></div><div className="feed-user-label">{roles.user}{isSteering && <span>Steering</span>}</div></div><div className="feed-user-actions"><MessageLinkButton messageId={messageId} onCopyLink={onCopyLink} />{canRollback && rollbackTargetId && <button type="button" className="icon-tooltip" aria-label="Roll back latest message" data-tooltip="Roll back latest message" onClick={() => onRollback(rollbackTargetId)}><RotateCcw size={13} /></button>}</div></div><div className="feed-message-content">{contentBlocks}</div></article>;
   const assistantError = message.role === "assistant" && message.stopReason === "error" ? message.errorMessage || "Unknown response error" : undefined;
   const content = hasText ? <div className="feed-ai-text-body"><div className="feed-message-content">{contentBlocks}</div>{assistantError && <AssistantError message={assistantError} />}{showAssistantFooter && <FeedTextFooter message={message} messageId={messageId} infoOpen={textInfoOpen} onInfoToggle={() => onDisclosureChange(textInfoKey, !textInfoOpen)} onCopyLink={onCopyLink} onFork={onFork} />}</div> : <div className="feed-message-content">{contentBlocks}{assistantError && <AssistantError message={assistantError} />}</div>;
   const calls = blocks(message.content).filter((block) => block.type === "toolCall");
@@ -550,7 +562,9 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
         setLoadingEarlierMessages(false);
         setQuestionBusyId(undefined);
         setPendingQueuedMessages((current) => current.filter((item) => nextSnapshot.queue.filter((queued) => queued.mode === "followUp" && queuedTextMatches(queued.text, item.matchText)).length < item.expectedMatchCount));
-        setSnapshot((current) => mergeAgentSnapshot(current || undefined, nextSnapshot, streamingRef.current?.message)); setStatus(nextSnapshot.isStreaming ? "AI is working" : "Ready");
+        setSnapshot((current) => mergeAgentSnapshot(current || undefined, nextSnapshot, streamingRef.current?.message));
+        const activityStatus = nextSnapshot.activity?.status === "running" ? nextSnapshot.activity.kind === "compact" ? "Compacting context" : "Reloading session resources" : undefined;
+        setStatus(activityStatus || (nextSnapshot.isStreaming ? "AI is working" : "Ready"));
       }
       if (payload.type === "subagent-state") {
         setSnapshot((current) => current ? { ...current, subagents: payload.subagents } : current);
@@ -673,7 +687,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     updateConversationPosition(conversation);
     if (restoring) followOutputRef.current = restorePosition.followOutput;
     restoredPositionRef.current = restorePosition;
-  }, [snapshot?.messages, snapshot?.isStreaming, targetMessageId, restorePosition]);
+  }, [snapshot?.messages, snapshot?.isStreaming, snapshot?.activity, targetMessageId, restorePosition]);
   const resolvedTargetMessageId = targetMessageId ? snapshot?.targetMessageId || (/^m[0-9a-z]{6}$/.test(targetMessageId) ? targetMessageId : undefined) : undefined;
   useEffect(() => {
     if (restorePosition || !resolvedTargetMessageId || !snapshot) return;
@@ -749,6 +763,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     const containerTop = element.getBoundingClientRect().top;
     let nextUserMessageId: string | undefined;
     for (const userMessage of element.querySelectorAll<HTMLElement>(".message-user[data-message-id]")) {
+      if (userMessage.getClientRects().length === 0) continue;
       if (userMessage.getBoundingClientRect().top > containerTop + 1) break;
       nextUserMessageId = userMessage.dataset.messageId;
     }
@@ -1032,7 +1047,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     {leafEntryId && <div className="historical-branch-banner"><span>Historical conversation branch</span><SessionReference link={`pi-ark://workspace/${encodeURIComponent(workspace.id)}/session/${encodeURIComponent(session.id)}`}>Open current conversation</SessionReference></div>}
     {subagentListOpen && agentItems.length > 0 && <SubagentList items={agentItems} sessionId={session.id} />}</div>
     <div ref={conversationRef} className={`conversation ${isLoading ? "conversation-loading" : allMessages.length === 0 ? "conversation-empty" : ""}`} onScroll={(event) => updateConversationPosition(event.currentTarget)}>
-      {isLoading ? <div className="session-loading" role="status" aria-live="polite"><div className="session-loading-icon"><LoaderCircle size={20} /></div><div><strong>Loading conversation</strong><span>{status}</span></div><div className="session-loading-progress" aria-label="Session loading progress"><i /></div></div> : allMessages.length === 0 ? <div className="empty-chat"><div className="empty-orb"><Sparkles size={28} /></div><h1>{isSubagent ? "SubAgent conversation" : "What are we building?"}</h1><p>{isSubagent ? <>Parent Agent manages this conversation in <strong>{workspace.name}</strong>.</> : <>Ask AI to inspect, explain, or change files in <strong>{workspace.name}</strong>.</>}</p></div> : <>{stickyUserMessage?.role === "user" && stickyUserMessageId && <div className="conversation-sticky-user"><button type="button" aria-label={`Go to ${roles.user} message ${stickyUserMessageId}`} onClick={() => locateMessage(stickyUserMessageId)}><span className="sticky-user-avatar"><UserRound size={15} /></span><span className="sticky-user-label">{roles.user}</span><span className="sticky-user-text" title={stickyUserText}>{stickyUserText}</span></button></div>}<div className="conversation-content">{snapshot?.hasEarlierMessages && <div className="conversation-history-page"><button type="button" disabled={loadingEarlierMessages} onClick={showEarlierMessages}>{loadingEarlierMessages ? "Loading earlier messages" : "Show earlier messages"}</button><span>{number(messageNumberOffset)} earlier messages</span></div>}<TurnMessages messages={allMessages} active={active} targetMessageId={restorePosition ? undefined : resolvedTargetMessageId} hideReasoning={hideReasoning} rollbackEntryId={snapshot?.rollbackEntryId} disclosures={disclosures} onDisclosureChange={changeDisclosure} onImageOpen={(source, alt) => setImageOpen({ source, alt })} onCopyLink={(messageId) => void navigator.clipboard.writeText(pinnedPiArkLink(internalMessageLink(workspace.id, session.id, messageId), leafEntryId))} onFork={(entryId) => { if (!actionBusy && !leafEntryId) void prepareFork(entryId); }} onRollback={setRollbackEntryId} />{retryNotice && <div className="ai-feed-segment"><div className="ai-feed-content"><div className="turn-warning retrying" role="status"><TriangleAlert size={14} /><div className="turn-warning-copy"><strong>Retrying after error (attempt {retryNotice.attempt} of {retryNotice.maxAttempts})</strong><span>{retryNotice.errorMessage}</span></div></div></div></div>}{active && <div className="working-row"><span /><span /><span /></div>}</div></>}
+      {isLoading ? <div className="session-loading" role="status" aria-live="polite"><div className="session-loading-icon"><LoaderCircle size={20} /></div><div><strong>Loading conversation</strong><span>{status}</span></div><div className="session-loading-progress" aria-label="Session loading progress"><i /></div></div> : allMessages.length === 0 ? <div className="empty-chat"><div className="empty-orb"><Sparkles size={28} /></div><h1>{isSubagent ? "SubAgent conversation" : "What are we building?"}</h1><p>{isSubagent ? <>Parent Agent manages this conversation in <strong>{workspace.name}</strong>.</> : <>Ask AI to inspect, explain, or change files in <strong>{workspace.name}</strong>.</>}</p></div> : <>{stickyUserMessage?.role === "user" && stickyUserMessageId && <div className="conversation-sticky-user"><button type="button" aria-label={`Go to ${roles.user} message ${stickyUserMessageId}`} onClick={() => locateMessage(stickyUserMessageId)}><span className="sticky-user-avatar"><UserRound size={15} /></span><span className="sticky-user-label">{roles.user}</span><span className="sticky-user-text" title={stickyUserText}>{stickyUserText}</span></button></div>}<div className="conversation-content">{snapshot?.hasEarlierMessages && <div className="conversation-history-page"><button type="button" disabled={loadingEarlierMessages} onClick={showEarlierMessages}>{loadingEarlierMessages ? "Loading earlier messages" : "Show earlier messages"}</button><span>{number(messageNumberOffset)} earlier messages</span></div>}<TurnMessages messages={allMessages} active={active} targetMessageId={restorePosition ? undefined : resolvedTargetMessageId} hideReasoning={hideReasoning} rollbackEntryId={snapshot?.rollbackEntryId} disclosures={disclosures} onDisclosureChange={changeDisclosure} onImageOpen={(source, alt) => setImageOpen({ source, alt })} onCopyLink={(messageId) => void navigator.clipboard.writeText(pinnedPiArkLink(internalMessageLink(workspace.id, session.id, messageId), leafEntryId))} onFork={(entryId) => { if (!actionBusy && !leafEntryId) void prepareFork(entryId); }} onRollback={setRollbackEntryId} />{retryNotice && <div className="ai-feed-segment"><div className="ai-feed-content"><div className="turn-warning retrying" role="status"><TriangleAlert size={14} /><div className="turn-warning-copy"><strong>Retrying after error (attempt {retryNotice.attempt} of {retryNotice.maxAttempts})</strong><span>{retryNotice.errorMessage}</span></div></div></div></div>}{active && <div className="working-row"><span /><span /><span /></div>}{snapshot?.activity && <SessionActivityRow activity={snapshot.activity} />}</div></>}
     </div>
     {!isLoading && snapshot?.subagents?.managed && !leafEntryId && <div className="subagent-managed-notice"><span>The parent is managing this task.</span><button type="button" className="stop-button" title="Stop" onClick={() => send({ type: "abort" })}><CircleStop size={18} /></button></div>}
     {!isLoading && !leafEntryId && !isSubagent && <form className="composer" onSubmit={(event) => void submit(event)}>

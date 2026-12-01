@@ -42,6 +42,10 @@ function hasAssistantOutput(message: AgentMessage): boolean {
   return message.role === "assistant" && blocks(message.content).some((block) => block.type === "text" ? Boolean(block.text?.trim()) : block.type === "thinking" ? Boolean(block.thinking?.trim()) : block.type === "image");
 }
 
+function isSteeringUser(message: AgentMessage): boolean {
+  return message.role === "user" && message.steering === true;
+}
+
 export type ToolCallGroup = { type: "message"; message: AgentMessage } | { type: "tools"; messages: AgentMessage[]; calls: ContentBlock[] };
 
 export function buildToolCallGroups(messages: AgentMessage[], pairedResults: ReadonlySet<AgentMessage>, hideReasoning = false): ToolCallGroup[] {
@@ -77,10 +81,13 @@ export function buildConversationSegments(messages: AgentMessage[], active: bool
   let index = 0;
   while (index < messages.length) {
     const turnStart = index;
-    if (messages[index].role === "user") { segments.push({ type: "message", message: messages[index], key: `user-${index}` }); index += 1; }
+    while (index < messages.length && messages[index].role === "user" && !isSteeringUser(messages[index])) {
+      segments.push({ type: "message", message: messages[index], key: `user-${index}` });
+      index += 1;
+    }
     const responseStart = index;
     let responseEnd = responseStart;
-    while (responseEnd < messages.length && messages[responseEnd].role !== "user") responseEnd += 1;
+    while (responseEnd < messages.length && !(messages[responseEnd].role === "user" && !isSteeringUser(messages[responseEnd]))) responseEnd += 1;
     const response = messages.slice(responseStart, responseEnd);
     const responseSegments: ConversationSegment[] = [];
     const currentTurn = active && responseEnd === messages.length;
@@ -88,10 +95,12 @@ export function buildConversationSegments(messages: AgentMessage[], active: bool
     let finalOutput = -1;
     for (let itemIndex = response.length - 1; itemIndex > lastTool; itemIndex -= 1) if (hasAssistantOutput(response[itemIndex])) { finalOutput = itemIndex; break; }
     if (currentTurn && lastTool >= 0) {
-      const collapsed = response.slice(0, lastTool + 1);
+      let collapseEnd = lastTool + 1;
+      while (collapseEnd < response.length && isSteeringUser(response[collapseEnd])) collapseEnd += 1;
+      const collapsed = response.slice(0, collapseEnd);
       const lastMessage = collapsed[collapsed.length - 1];
       responseSegments.push({ type: "collapsed", messages: collapsed, finalMessage: lastMessage, key: `run-${turnStart}`, toolMessages: collapsed.filter(hasToolActivity).length, duration: durationLabel(collapsed, lastMessage), active: true });
-      response.slice(lastTool + 1).forEach((item, itemIndex) => responseSegments.push({ type: "message", message: item, key: `final-${turnStart}-${itemIndex}` }));
+      response.slice(collapseEnd).forEach((item, itemIndex) => responseSegments.push({ type: "message", message: item, key: `final-${turnStart}-${itemIndex}` }));
     } else if (!currentTurn && lastTool >= 0 && finalOutput > 0) {
       const collapsed = response.slice(0, finalOutput);
       responseSegments.push({ type: "collapsed", messages: collapsed, finalMessage: response[finalOutput], key: `run-${turnStart}`, toolMessages: collapsed.filter(hasToolActivity).length, duration: durationLabel(collapsed, response[finalOutput]), active: false });
@@ -102,7 +111,7 @@ export function buildConversationSegments(messages: AgentMessage[], active: bool
       responseSegments.push({ type: "collapsed", messages: response, finalMessage: lastMessage, key: `run-${turnStart}`, toolMessages: response.filter(hasToolActivity).length, duration: durationLabel(response, lastMessage), active: false });
       responseSegments.push({ type: "warning", key: `warning-${turnStart}`, title: "Response interrupted", ...(failure?.errorMessage ? { detail: failure.errorMessage } : {}) });
     } else response.forEach((item, itemIndex) => responseSegments.push({ type: "message", message: item, key: `response-${turnStart}-${itemIndex}` }));
-    const firstResponseSegment = responseSegments.find((segment) => segment.type !== "warning");
+    const firstResponseSegment = responseSegments.find((segment): segment is Extract<ConversationSegment, { type: "message" | "collapsed" }> => segment.type !== "warning" && !(segment.type === "message" && segment.message.role === "user"));
     if (firstResponseSegment) firstResponseSegment.aiStart = true;
     segments.push(...responseSegments);
     index = responseEnd;

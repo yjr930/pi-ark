@@ -9,6 +9,8 @@ process.env.PI_ARK_HOME = join(directory, "home");
 process.env.PI_ARK_AGENT_DIR = join(directory, "home", "pi-agent");
 process.env.PI_CODING_AGENT_DIR = process.env.PI_ARK_AGENT_DIR;
 const { AgentService, buildSessionDisplayMessages, sessionMessageId } = await import("../apps/server/src/agents.ts");
+const { STEERING_MESSAGE_TYPE } = await import("../apps/server/src/session-display.ts");
+const { getSessionMetadata, setSessionMetadata } = await import("../apps/server/src/session-metadata.ts");
 const { SettingsService } = await import("../apps/server/src/settings.ts");
 const { WorkspaceService } = await import("../apps/server/src/workspaces.ts");
 try {
@@ -47,10 +49,16 @@ try {
   manager.appendCustomEntry("test.action", { tool: "read" });
   const secondAssistant = manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Second answer" }], api: "openai-responses", provider: "openai-codex", model: "gpt-5.6-sol", usage: { input: 20, output: 6, cacheRead: 0, cacheWrite: 0, totalTokens: 26, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: 4000 });
   assert.ok(firstUser && secondUser);
+  manager.appendCustomEntry(STEERING_MESSAGE_TYPE, { entryId: secondUser });
+  const steeringMessages = buildSessionDisplayMessages(manager);
+  assert.equal(steeringMessages.find((message) => message.entryId === secondUser)?.steering, true);
+  assert.equal(steeringMessages.find((message) => message.entryId === firstUser)?.steering, undefined);
   const settings = await SettingsService.create(directory);
   const agents = new AgentService(settings, new WorkspaceService([workspace]));
+  await setSessionMetadata(workspace, manager.getSessionId(), { groups: ["group-a", "group-b"] });
   const forked = await agents.fork(workspace, manager.getSessionId(), firstAssistant);
   assert.notEqual(forked.id, manager.getSessionId());
+  assert.deepEqual((await getSessionMetadata(workspace))[forked.id]?.groups, ["group-a", "group-b"]);
   const service = agents as unknown as { rollbackEntryId(handle: unknown): string | undefined; rollbackState(handle: unknown): { id: string; targetId: string; restoreEntryId: string; draft: string } | undefined; snapshotMessages(handle: unknown): Array<{ messageId: string; content?: unknown }>; onEvent(handle: unknown, event: unknown): void; handles: Map<string, { clients: Map<{ readyState: number; OPEN: number; send(payload: string): void }, { start: number; targetMessageId?: string }>; queue: Array<{ id: string; mode: "steering" | "followUp"; text: string; images: [] }>; displayMessages?: unknown; runtimeState: "ready" | "running" | "error"; statusRevision: number; updateRevision: number; errorMessage?: string; session: { sessionManager: SessionManager; clearQueue(): { steering: string[]; followUp: string[] }; getSteeringMessages(): readonly string[]; getFollowUpMessages(): readonly string[] } }> };
   const handle = service.handles.get(`${workspace.id}:${manager.getSessionId()}`)!;
   const sessionStatus = () => agents.statuses(workspace).find((status) => status.id === manager.getSessionId());

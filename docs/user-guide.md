@@ -356,7 +356,7 @@ Composer 为空时显示 `Send message here`。在 composer 中输入内容并�
 
 输入 `/` 会打开内置命令、skill 与扩展命令列表，输入 `$` 打开 MCP server 列表，输入 `@` 打开当前 Workspace 的文件列表。继续输入关键词收窄候选；`$` 后面写 `server/` 可以列出该 server 的工具。用 ArrowUp 和 ArrowDown 选择，Enter 或 Tab 插入，Esc 关闭。内置命令包括 `/compact` 和 `/reload`。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。
 
-要刷新当前主 Session 的工具，请从 `/` 候选中选中 `/reload`，插入后再按 Enter 执行。命令不接受参数。Pi-Ark 会重新加载会话资源（扩展、MCP 配置、Skills 和项目上下文文件，例如 `AGENTS.md`）。Session 有未完成的工作或队列消息时，请等待处理完成后重试；还有待答的阻塞问题时，请先回答或选择 Unanswered。
+要刷新当前主 Session 的工具，请从 `/` 候选中选中 `/reload`，插入后再按 Enter 执行。命令不接受参数。Pi-Ark 会重新加载会话资源（扩展、MCP 配置、Skills 和项目上下文文件，例如 `AGENTS.md`）。执行后 conversation 末尾立即显示 `Reloading session resources` 进度行；完成后该行更新为 `Session resources reloaded` 和耗时，失败时显示 `Reload failed` 和原因。Session 有未完成的工作或队列消息时，请等待处理完成后重试；还有待答的阻塞问题时，请先回答或选择 Unanswered。
 
 刷新结果显示在标题旁，成功时显示 `Session resources reloaded`。Pi-Ark 保留会话状态（历史记录、活动分支、模型和 thinking level）。输入框在请求发出时清除命令，保留已有附件和刷新期间新输入的草稿。下一次模型请求使用最新的指令和可用工具。Pi-Ark 在后台连接已启用的 MCP server。你可以在 Settings → MCP 查看连接状态和诊断。
 
@@ -442,17 +442,19 @@ AI 正在工作时，Send 标记为 Send follow-up，新 message 默认进入 Fo
 - Make follow-up 或 Make steering 立即切换模式；切换后的 message 位于目标模式分组末尾。
 - Global settings 决定同类 queued message 按 One at a time 或 All queued 投递。
 
+设为 Steering 的 message 在当前 Run 内投递。它的 User 块显示在当前 Run 的折叠区域内，并带 `Steering` 标签；展开 Run 可以查看。它保留 message link、sticky User 与最新的 Rollback。steering prompt 不开始新的 AI turn，也不会让前一段显示 Response interrupted。
+
 ### 停止运行
 
 Send 与 Stop 始终显示为两个按钮。AI 工作时可以继续发送 Follow-up，也可以点击 Stop 请求当前 Session 中止执行。Session 待机时 Stop 为 disabled。已经记录的 message 和 tool activity 继续保存在 Session 中。
 
 ### 手动压缩上下文
 
-在输入框输入 `/compact` 并按 Enter，会立即压缩当前 Session 的上下文。`/compact` 后面可以附带一段文字，作为摘要的补充要求，例如 `/compact 保留接口字段和未完成的计划`。压缩使用 Session 当前的 model 生成摘要，状态显示 `Compacting context`；完成后 conversation 中出现 Compact 行，展示压缩前后的 token 用量与耗时，context 百分比随之下降。Session 正在运行时，Pi-Ark 拒绝该命令并提示先停止当前任务。压缩前的原始 message 继续通过 Show earlier messages 查看。
+在输入框输入 `/compact` 并按 Enter，会立即压缩当前 Session 的上下文。`/compact` 后面可以附带一段文字，作为摘要的补充要求，例如 `/compact 保留接口字段和未完成的计划`。压缩使用 Session 当前的 model 生成摘要，conversation 末尾立即出现 `Compacting context` 进度行；完成后该位置显示 Compact 行，展示压缩前后的 token 用量与耗时，context 百分比随之下降。自动触发的上下文压缩也显示同样的进度行。失败或取消时进度行显示原因，保留下一次发送 message 前。Session 正在运行时，Pi-Ark 拒绝该命令并提示先停止当前任务。压缩前的原始 message 继续通过 Show earlier messages 查看。
 
 ### Fork
 
-含普通 text 或 image 的已完成 assistant item 在内容末尾默认显示 Copy Markdown、Fork session 和 Info；只包含 reasoning 和 toolCall 的 message 不显示操作行。Info 信息栏显示 model、Context 百分比、`I/input token`、`O/output token`、source Message ID 和内部链接。Fork session 从该 text 对应的 session entry 创建分支。AI working 时也可以从已经完成的旧 assistant message 执行 Fork；当前正在流式生成且尚未持久化的 output 不显示 Fork action。确认新 Session 名称后，应用会打开新分支；原 Session 保持原有分支并继续原来的 Agent run。
+含普通 text 或 image 的已完成 assistant item 在内容末尾默认显示 Copy Markdown、Fork session 和 Info；只包含 reasoning 和 toolCall 的 message 不显示操作行。Info 信息栏显示 model、Context 百分比、`I/input token`、`O/output token`、source Message ID 和内部链接。Fork session 从该 text 对应的 session entry 创建分支。新 Session 自动加入原 Session 所在的全部 Session groups。AI working 时也可以从已经完成的旧 assistant message 执行 Fork；当前正在流式生成且尚未持久化的 output 不显示 Fork action。确认新 Session 名称后，应用会打开新分支；原 Session 保持原有分支并继续原来的 Agent run。
 
 ### Rollback 与 Restore
 

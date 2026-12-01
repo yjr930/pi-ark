@@ -2,6 +2,7 @@ import { sessionEntryToContextMessages, type SessionManager } from "@earendil-wo
 import { compactionStats, compactionTimings } from "./compaction-stats.js";
 
 export const MAX_SESSION_MESSAGES = 10_000_000;
+export const STEERING_MESSAGE_TYPE = "pi-ark.steering";
 const MESSAGE_ID_SPACE = 0x80000000;
 const MESSAGE_ID_MASK = MESSAGE_ID_SPACE - 1;
 const MESSAGE_ID_MULTIPLIER_MASK = 0x3ffffffe;
@@ -33,10 +34,17 @@ export function buildSessionDisplayMessages(manager: SessionManager, getContextW
   if (leafEntryId && !manager.getEntry(leafEntryId)) throw Object.assign(new Error("Unknown Session branch entry"), { statusCode: 404 });
   const branch = manager.getBranch(leafEntryId);
   const timings = compactionTimings(branch);
+  const steeringEntryIds = new Set<string>();
+  for (const entry of branch) {
+    if (entry.type !== "custom" || entry.customType !== STEERING_MESSAGE_TYPE || !entry.data || typeof entry.data !== "object") continue;
+    const entryId = (entry.data as { entryId?: unknown }).entryId;
+    if (typeof entryId === "string") steeringEntryIds.add(entryId);
+  }
   return branch.flatMap((entry) => sessionEntryToContextMessages(entry).filter((message) => message.role !== "system" && !(message.role === "custom" && !message.display)).map((message) => ({
     ...message,
     entryId: entry.id,
     messageId: sessionMessageId(manager.getSessionId(), entryIndexById.get(entry.id)!),
+    ...(message.role === "user" && steeringEntryIds.has(entry.id) ? { steering: true } : {}),
     ...(message.role === "assistant" ? { contextWindow: getContextWindow(message.provider, message.model) } : {}),
     ...(entry.type === "compaction" && message.role === "compactionSummary" ? { compaction: compactionStats(entries, entry, byId, timings.get(entry.id)) } : {}),
   })));

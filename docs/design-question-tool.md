@@ -100,7 +100,7 @@ Snapshot 包含 `questions`（阻塞问题组）、`backgroundQuestions`（待�
 - 每个问题组显示为一张卡片，标题带编号（形如 `Q3 · Question`），副标题为 `Answer when you have time`；卡片内容与阻塞问题相同。
 - 卡片底部提供 `Close` 与 `Send answer`；卡片 header 还提供关闭图标。关闭只移除该问题，不通知 Agent。
 - 多张卡片在面板内纵向排列，超出高度时面板内部滚动。
-- 提交后卡片立即从面板消失。Session 正在运行时，答案先显示在 Queue 中，标记为 Steering；Session 空闲时，答案立即作为 user message 进入会话。两种情况下答案消息都以 `[问题回答] Q3` 开头。
+- 提交后卡片立即从面板消失。Session 正在运行时，答案先显示在 Queue 中，标记为 Steering；随后作为 steering user message 显示在当前 Run 的折叠区域内，并带 `Steering` 标签。Session 空闲时，答案立即作为 user message 进入会话。两种情况下答案消息都以 `[问题回答] Q3` 开头。
 
 ## 检查
 

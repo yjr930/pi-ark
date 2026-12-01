@@ -1,7 +1,9 @@
 import type { SubagentOrigin, SubagentSessionState } from "../../server/src/subagent-types";
+import type { SessionActivity } from "../../server/src/session-activity";
 export type { SubagentSessionState, SubagentRun, SubagentOrigin } from "../../server/src/subagent-types";
 export type { QuestionAnswer, QuestionGroupState, QuestionItem, QuestionOption } from "../../server/src/questions";
 export type { ToolApprovalRequest } from "../../server/src/tool-approvals";
+export type { SessionActivity, SessionActivityKind, SessionActivityStatus } from "../../server/src/session-activity";
 
 export interface Workspace {
   id: string;
@@ -173,6 +175,7 @@ export interface AgentMessage {
   fromId?: string | null;
   customType?: string;
   display?: boolean;
+  steering?: boolean;
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost?: { total: number } };
 }
 
@@ -206,6 +209,7 @@ export interface AgentSnapshot {
   availableThinkingLevels: string[];
   queue: QueuedMessage[];
   queueRevision: number;
+  activity?: SessionActivity;
   questions?: import("../../server/src/questions").QuestionGroupState[];
   backgroundQuestions?: import("../../server/src/questions").QuestionGroupState[];
   approvals?: import("../../server/src/tool-approvals").ToolApprovalRequest[];
