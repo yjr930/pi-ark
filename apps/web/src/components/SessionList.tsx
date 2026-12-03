@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, BookOpen, Braces, Check, ChevronDown, CircleAlert, FolderPlus, LoaderCircle, MessageCircleQuestion, MoreHorizontal, NotebookPen, Pencil, Pin, PinOff, ShieldAlert, Tag, Tags, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, BookOpen, Braces, Check, ChevronDown, CircleAlert, FolderPlus, LoaderCircle, MessageCircleQuestion, MoreHorizontal, NotebookPen, Pencil, Pin, PinOff, ShieldAlert, Tag, Tags, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { internalSessionLink } from "../permalinks";
@@ -98,6 +98,9 @@ function GroupSection({ group, sessions, statuses, workspaceId, activeSessionId,
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const index = groups.findIndex((item) => item.id === group.id);
+  const first = index <= 0;
+  const last = index === groups.length - 1;
   useEffect(() => {
     if (!menuOpen) return;
     const close = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setMenuOpen(false); };
@@ -105,7 +108,7 @@ function GroupSection({ group, sessions, statuses, workspaceId, activeSessionId,
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
   return <div className="session-group-section">
-    <div className="session-group-heading"><button className={open ? "open" : ""} onClick={() => setOpen((current) => !current)}><ChevronDown size={13} /><Tag size={12} /><span>{group.name}</span><small>{sessions.length}</small></button>{group.id && <div className="group-menu-root" ref={rootRef}><button className="row-menu-trigger" title={`Actions for ${group.name}`} onClick={() => setMenuOpen((current) => !current)}><MoreHorizontal size={14} /></button>{menuOpen && <div className="row-actions-menu"><button onClick={() => { setMenuOpen(false); setRenameOpen(true); }}><Pencil size={14} />Rename group</button><button className="danger" onClick={async () => { await api.deleteSessionGroup(workspaceId, group.id); setMenuOpen(false); onGroupsChanged(); onChanged(); }}><Trash2 size={14} />Delete group</button></div>}</div>}</div>
+    <div className="session-group-heading"><button className={open ? "open" : ""} onClick={() => setOpen((current) => !current)}><ChevronDown size={13} /><Tag size={12} /><span>{group.name}</span><small>{sessions.length}</small></button>{group.id && <div className="group-menu-root" ref={rootRef}><button className="row-menu-trigger" title={`Actions for ${group.name}`} onClick={() => setMenuOpen((current) => !current)}><MoreHorizontal size={14} /></button>{menuOpen && <div className="row-actions-menu"><button onClick={() => { setMenuOpen(false); setRenameOpen(true); }}><Pencil size={14} />Rename group</button><button disabled={first} onClick={async () => { setMenuOpen(false); await api.moveSessionGroup(workspaceId, group.id, "up"); onGroupsChanged(); }}><ArrowUp size={14} />Move up</button><button disabled={last} onClick={async () => { setMenuOpen(false); await api.moveSessionGroup(workspaceId, group.id, "down"); onGroupsChanged(); }}><ArrowDown size={14} />Move down</button><button className="danger" onClick={async () => { await api.deleteSessionGroup(workspaceId, group.id); setMenuOpen(false); onGroupsChanged(); onChanged(); }}><Trash2 size={14} />Delete group</button></div>}</div>}</div>
     {open && <div className="session-items grouped">{sessions.map((session) => <SessionRow workspaceId={workspaceId} session={session} status={statuses[session.id]} groups={groups} active={session.id === activeSessionId} onSelect={() => onSelect(session.id)} onChanged={onChanged} key={`${group.id}-${session.id}`} />)}{sessions.length === 0 && <div className="empty-session-group">No sessions</div>}</div>}
     {renameOpen && <NameDialog title="Rename group" description="Sessions assigned to this group stay in the group." label="Group name" initialValue={group.name} submitLabel="Rename group" icon={<Tag size={18} />} onClose={() => setRenameOpen(false)} onSubmit={async (name) => { await api.renameSessionGroup(workspaceId, group.id, name); onGroupsChanged(); setRenameOpen(false); }} />}
   </div>;

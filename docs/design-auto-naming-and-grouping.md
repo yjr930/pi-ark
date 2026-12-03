@@ -65,8 +65,8 @@ Rollback 截短分支后，删除两个字段中大于当前编号的项。用�
 
 `SessionMetadata` 增加 `nameSource` 字段，取值 `auto` 或 `user`。
 
-- 新建 Session 时写入 `nameSource: "auto"`。
-- 功能上线前创建的 Session 没有该字段。Session 当前标题为空时按 `auto` 处理，已有标题时按 `user` 处理，并把判断结果写回 metadata。
+- 自动命名写入标题时写入 `nameSource: "auto"`。
+- 功能上线前创建的 Session 没有该字段。Session 当前标题为空时按 `auto` 处理，已有标题时跳过自动命名。
 - `PATCH /api/workspaces/:workspaceId/sessions/:sessionId` 带 `name` 字段时写入 `nameSource: "user"`。WebSocket 的 `rename-session` 命令走同一个方法，因此同样写入。
 - Fork 出来的 Session 由系统在标题后追加 `(fork)`，写入 `nameSource: "user"`。
 - Subagent Session 的标题来自委派任务标题，不参与自动命名。
@@ -78,6 +78,15 @@ Rollback 截短分支后，删除两个字段中大于当前编号的项。用�
 应用结果前重新读取 Settings 与 Session metadata。开关已经关闭，或 `nameSource` 已经变为 `user` 时丢弃结果。
 
 应用时调用 `handle.session.setSessionName` 写入标题。当前打开的 Chat 收到 `session_info_changed`，标题与侧栏条目立即更新。第 2、第 3 个检查点的结果覆盖前一次自动生成的标题。生成的标题与当前标题一致时不写入，避免重复的 session info 记录。
+
+### 手动命名命令
+
+Composer 提供内置命令 `/autoname`。提交后 Web 调用 `POST /api/workspaces/:workspaceId/sessions/:sessionId/autoname`，Server 立即对当前 Session 发起一次命名请求。
+
+- 命令不修改开关、名称来源与检查点记录。
+- 名称来源是用户时同样执行，因为命令是用户的主动操作。
+- Session 正在运行、正在压缩或正在提交附件时，Composer 提示等待本轮结束。
+- 标题写入后通过 `session_info_changed` 更新页面；完成后状态行短暂显示 `Session title updated`，失败时显示原因。
 
 ## 自动分组
 
@@ -95,7 +104,7 @@ Rollback 截短分支后，删除两个字段中大于当前编号的项。用�
 
 请求中给出 Workspace 的分组清单，每个分组附带该组最近 3 个 Session 的标题作为示例。示例标题取 Session 名称，名称为空时取首条 user message。
 
-模型回答一个已有分组的名称，或者回答 `NONE`。回答按大小写不敏感匹配分组名称，匹配不到时保持未分组。
+模型回答一个已有分组的名称，或者回答 `NONE`。回答先按分组名称做大小写不敏感的全等匹配；全等匹配失败时，再查找回答中唯一包含的分组名称。两者均无结果时保持未分组。
 
 分组成功后写入 `groups: [groupId]` 并记录检查点编号。Session 从此不再是未分组状态，第 2、第 3 个检查点不会再次请求分组。
 
@@ -109,14 +118,14 @@ Rollback 截短分支后，删除两个字段中大于当前编号的项。用�
 
 `sessionAutomation` 增加 `utilityModel` 字段。空值表示使用该 Session 当前的模型；非空值是 `{ provider, id }`，保存时校验该模型位于已启用的模型清单内。
 
-请求时如果辅助模型不可用（Provider 被删除或模型被停用），回退到该 Session 当前的模型。
+请求时如果辅助模型不在模型清单中（Provider 被删除或模型被移除），回退到该 Session 当前的模型。
 
 ### 请求参数
 
 检查点任务调用 `ModelRuntime.completeSimple`，传入单个 user message，不携带会话的工具、system prompt 与上下文。
 
 - `maxTokens` 为 128。
-- `reasoning` 为 `off`。
+- 请求不设置 `reasoning`，因此不启用 thinking。
 - 请求使用 `AbortSignal.timeout(20_000)` 设置超时。
 - 请求失败、超时、返回正文为空都按失败处理，检查点编号仍然记入。
 
@@ -218,12 +227,15 @@ Settings 的 Agent behavior 类别新增 Session automation 区块，位于 Syst
 |---|---|
 | `apps/server/src/session-metadata.ts` | `SessionMetadata` 增加 `nameSource`、`autoNameTurns`、`autoGroupTurns`，同步 normalize 与 patch 类型 |
 | `apps/server/src/config.ts` | `GlobalPreferences` 增加 `sessionAutomation`，增加 `normalizeSessionAutomationSettings` 与 `saveSessionAutomationSettings` |
-| `apps/server/src/session-automation.ts` | 新增模块：默认模板、对话摘要、标题与分组解析、模型请求、任务队列、结果应用 |
+| `apps/server/src/session-automation-settings.ts` | 新增模块：设置类型、默认命名模板、归一化与保存校验 |
+| `apps/server/src/session-automation.ts` | 新增模块：对话摘要、标题与分组解析、模型请求、任务队列、结果应用 |
 | `apps/server/src/agents.ts` | `agent_settled` 登记检查点；`updateSession` 写入名称来源；`create` 写入 `nameSource: "auto"`；`fork` 写入 `nameSource: "user"`；提供写入标题、写入分组与会话标题清单的入口 |
 | `apps/server/src/index.ts` | 新增 `GET` 与 `PUT /api/settings/session-automation` |
 | `apps/web/src/types.ts` | `GlobalSettings` 增加 `sessionAutomation` 与辅助模型类型 |
-| `apps/web/src/api.ts` | 新增读取与保存 `sessionAutomation` 的请求方法 |
-| `apps/web/src/components/Settings.tsx` | 新增 Session automation 区块与保存逻辑 |
+| `apps/web/src/api.ts` | 新增读取与保存 `sessionAutomation` 的请求方法，以及 `/autoname` 的请求方法 |
+| `apps/web/src/slash-commands.ts` | 内置命令清单增加 `/autoname` 与命令参数解析 |
+| `apps/web/src/components/SessionAutomationSettings.tsx` | 新增 Session automation 设置区块与提示词编辑 |
+| `apps/web/src/components/Settings.tsx` | 将 Session automation 区块嵌入 Agent behavior 类别 |
 | `apps/web/src/components/Chat.tsx` | 处理 `session-meta` 消息 |
 | `scripts/check-session-automation.ts` | 新增行为检查，加入 `package.json` 的 `check:behavior` |
 
@@ -244,7 +256,7 @@ Settings 的 Agent behavior 类别新增 Session automation 区块，位于 Syst
 9. 请求进行中关闭开关时丢弃返回结果。
 10. Subagent Session 不参与自动命名与自动分组。
 11. 命名模板缺少 `{{conversation}}` 时保存请求被拒绝。
-12. 辅助模型被删除后回退到 Session 当前模型。
+12. 辅助模型不在模型清单中时回退到 Session 当前模型。
 13. Rollback 后 `autoNameTurns` 中大于当前编号的项被删除。
 
 ## 文档同步

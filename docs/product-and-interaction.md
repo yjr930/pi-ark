@@ -58,7 +58,7 @@ Registry 为空时，主内容区显示 No open workspace，并提供 Add worksp
 
 ### Session 列表
 
-Session 标题优先使用用户设置的名称，其次使用首条 user message。每个 Session 使用单行 row，标题在可用宽度内省略；列表不直接显示日期，悬停 Session row 时通过原生 tooltip 显示 `Last Updated: xxxx-xx-xx xx:xx:xx`。置顶 Session 额外显示 Pin 图标。
+Session 标题优先使用用户设置的名称，其次使用首条 user message。开启自动标题后，普通 Session 在第 1、第 2、第 3 个 turn 结束时由模型生成标题，后一次的标题覆盖前一次。用户手动改过标题的 Session 不再自动改名，Subagent Session 与 Fork 出来的 Session 不参与自动标题。每个 Session 使用单行 row，标题在可用宽度内省略；列表不直接显示日期，悬停 Session row 时通过原生 tooltip 显示 `Last Updated: xxxx-xx-xx xx:xx:xx`。置顶 Session 额外显示 Pin 图标。
 
 Session row 的右侧状态区域使用以下优先级：Agent 正在运行时显示 warning color spinner；最近一次 Agent run 以 error 结束时显示 danger color 感叹号；Session 处于 Ready 且有尚未查看的输出时显示绿色 unread dot。Running 和 Error 期间暂时隐藏 unread dot，未查看的输出记录继续保留，回到 Ready 后恢复对应的提示。在可见的 Agent 页面查看对应 Session 后，当前浏览器确认当时的更新序号并清除 unread dot。较旧的状态响应会保留已经确认的查看进度。Error 状态持续到下一次 Agent run 更新状态。Server process 提供当前运行状态。已查看记录保存在当前浏览器中，刷新网页后仍使用该进度判断后续输出。
 
@@ -75,7 +75,7 @@ Session 存在待答的阻塞问题时，Session row 显示提问图标；后台
 
 ### Session group
 
-Sessions 标题栏右侧依次显示 Show archived sessions、Open Pi-Ark session link、New session group 和 New session 四个图标按钮。用户可以创建、重命名和删除 group。一个 Session 可以出现在多个 group 中；未分配 group 的 Session 显示在 Ungrouped。删除 group 会移除 group 本身及 Session 的对应关联，不会删除 Session。
+Sessions 标题栏右侧依次显示 Show archived sessions、Open Pi-Ark session link、New session group 和 New session 四个图标按钮。用户可以创建、重命名和删除 group，并通过 group 菜单的 Move up 与 Move down 调整 group 在侧栏中的顺序；位于首位的 group 的 Move up 与位于末位的 group 的 Move down 不可操作。一个 Session 可以出现在多个 group 中；未分配 group 的 Session 显示在 Ungrouped。开启自动分组后，未分组的普通 Session 在第 1、第 2、第 3 个 turn 结束时由模型判断能否归入已有的 group；没有合适的 group 时保持未分组，已有 group 时自动归入其中一个。删除 group 会移除 group 本身及 Session 的对应关联，不会删除 Session。
 
 ### Workspace Notebook
 
@@ -206,7 +206,9 @@ Agent 可以通过 `subagent` 委派独立任务。每个任务必须指定当�
 
 Composer 的最大宽度固定为 Compact 宽度。Compact、Wide 和 Full 只改变 conversation message 区域的宽度。Composer 作为 Agent 页面 Grid 的底部行参与布局，queue 增高时 conversation 使用剩余高度。
 
-Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩展命令列表、`$` 打开 MCP server 列表、`@` 打开当前 Workspace 的文件列表。候选按关键词匹配，`$server/` 继续列出该 server 的工具。弹层显示在 composer 上方，ArrowUp 与 ArrowDown 移动选择，Enter 或 Tab 插入，Esc 关闭，鼠标点击也可以插入。列表开头依次显示内置命令 `/compact` 和 `/reload`。输入 `/compact` 并按 Enter 会立即压缩当前 Session 的上下文，命令后面可以附带一段文字来补充摘要要求。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。文件候选在停止输入 120 毫秒后请求 Server，列表超过上限时弹层底部提示细化关键词。MCP 候选先读取配置文件，直接列出已启用的 server，同时在后台连接 server 补齐工具列表；输入 `server/` 时如果工具列表尚未就绪，弹层显示 Searching。
+Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩展命令列表、`$` 打开 MCP server 列表、`@` 打开当前 Workspace 的文件列表。候选按关键词匹配，`$server/` 继续列出该 server 的工具。弹层显示在 composer 上方，ArrowUp 与 ArrowDown 移动选择，Enter 或 Tab 插入，Esc 关闭，鼠标点击也可以插入。列表开头依次显示内置命令 `/autoname`、`/compact` 和 `/reload`。输入 `/compact` 并按 Enter 会立即压缩当前 Session 的上下文，命令后面可以附带一段文字来补充摘要要求。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。文件候选在停止输入 120 毫秒后请求 Server，列表超过上限时弹层底部提示细化关键词。MCP 候选先读取配置文件，直接列出已启用的 server，同时在后台连接 server 补齐工具列表；输入 `server/` 时如果工具列表尚未就绪，弹层显示 Searching。
+
+`/autoname` 立即对当前 Session 发起一次命名请求，命令不接受参数。它不受自动命名开关与手动改名限制，也不会修改后续检查点的记录。请求期间标题旁显示 `Naming session…`；完成后标题与侧栏条目更新，状态行短暂显示 `Session title updated`，失败时显示 `Naming failed` 和原因。Session 正在运行、正在压缩或正在提交附件时，页面提示等待本轮结束。
 
 `/reload` 用于当前空闲的主 Session。选中候选并插入后，再按 Enter 提交，命令不接受参数。这项会话操作不产生模型回合。请求期间，conversation 末尾立即出现 `Reloading session resources` 进度行，标题旁同时显示 `Reloading session resources…`；完成后进度行更新为 `Session resources reloaded` 并显示耗时，标题旁短暂显示结果。失败时进度行显示 `Reload failed` 和原因。Session 还有待处理事项（活动回合、队列消息或待答问题）时，页面提示处理后重试。
 
@@ -288,7 +290,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
 - Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model、default thinking level 和 default prompt cache retention。
-- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
+- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
 - MCP：MCP server 列表、启用开关、连接状态、诊断与浏览器运行时。
@@ -313,6 +315,14 @@ Provider 状态行显示插件名称，并提供 Disconnect 与 Delete provider�
 Settings 默认在选择、切换或输入完成后立即保存，页面底部不提供统一 Save 操作。Theme 在选择时立即预览并写入服务配置；模型 checkbox、default model、default thinking level 和 Agent defaults 在选择后保存。Manage Provider 选择器用于切换当前管理的 Provider，展开后顶部提供搜索框，按 Provider 名称、标识、认证状态和说明匹配输入的字符串。新 Session 的 default 由模型行右侧的星标决定。API key 与 Global system prompt append 需要用户确认，因此 Save 和 Cancel 显示在各自的 section 内。Terminal 的自定义程序、附加参数和环境变量通过 Save shell settings 提交，Cancel 恢复已保存的配置；选择普通 shell profile 且其他字段保持已保存内容时，选择结果立即保存。pi 保存 API key 和 OAuth credential，浏览器接收 credential 状态与来源。使用保存 credential 的 Provider 显示 Disconnect；确认后，Pi-Ark 删除该 credential，并从仍可用的已勾选模型中保留 default，或选择第一个仍可用模型。需要安装实例标识的 subscription login 由 Server 自动生成并复用 Global device ID，页面省略该输入项。同一个 Provider 再次启动 subscription login 时，Server 会取消此前仍在等待的登录，使新的登录 flow 可以继续。
 
 Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release artifact，其中包含经过同一版本检查的 Pi-Ark、pi-coding-agent、pi-ai 和 native dependencies。更新过程保留 Global data 与 Workspace data，并将当前 release 记录为 previous release；POSIX 切换 `current` symlink，Windows 更新 `release-state.json`。点击 Update to `<version>` 打开确认对话框，点击 Update Pi-Ark 后对话框切换为检查、下载、校验、安装和重启五个步骤。下载步骤显示进度条、已下载大小、总大小与百分比；校验和安装步骤显示当前处理的 release 版本。安装完成后对话框停在重启步骤，并显示 Restart now 按钮和「点击后 5 秒重启」的说明。点击 Restart now 后按钮显示 5 秒倒计时，倒计时结束调用重启接口；Server 正常关闭，后台管理器或 Linux systemd 下的 supervisor 从当前 release 重新启动并执行 health check，启动检查失败时恢复 previous release。重启期间对话框显示 Restarting Pi-Ark，页面在新进程响应 `/api/health` 后自动刷新。关闭对话框后，尚未执行的重启在 Maintenance 中以 Restart to update 按钮继续。更新失败时对话框显示失败的步骤与错误信息，并提供 Try again 重新执行。Roll back 将当前与上一 release 对调。Maintenance 从相同的 release state 显示 previous release，并提供稳定 CLI 的完整 Node 调用命令。Development checkout 和带 `dev` prerelease 的本机安装会显示 development 状态；development build 不显示 stable update 操作。
+
+### Session automation
+
+**Settings → Agent behavior → Session automation** 管理自动标题与自动分组。区块包含 Utility model 选择器、Automatic session titles 开关、Automatic session grouping 开关与 Naming prompt 编辑区。初始状态为自动标题开启、自动分组关闭、Utility model 使用 Same as the Session。
+
+Utility model 与两个开关在更改后立即保存，保存结果显示在页面顶部。Utility model 的第一项是 Same as the Session；其余选项来自已启用的模型，选择结果用于命名与分组请求。
+
+Naming prompt 使用代码编辑样式的文本框，并提示用 `{{conversation}}` 标记对话内容的位置。Save naming prompt 在内容为空、缺少占位符或与已保存内容一致时不可操作；Reset to default 把文本框恢复为内置模板，仍需保存。保存失败时区块内显示原因。
 
 ### Memory
 

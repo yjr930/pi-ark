@@ -94,7 +94,8 @@ docs/               产品、架构、使用和集成文档
 | Subagent runtime | `apps/server/src/subagents.ts`、`subagent-types.ts` | 子 Session 的创建、调度、停止与结果汇总 |
 | Subagent store | `apps/server/src/subagent-store.ts` | 委派记录的保存、关系查询与中断恢复 |
 | Attachments | `apps/server/src/attachments.ts` | 限额检查、文件名清理、保存和 image content 转换 |
-| Session metadata | `apps/server/src/session-metadata.ts` | Pin、Archive、group 和串行原子写入 |
+| Session metadata | `apps/server/src/session-metadata.ts` | Pin、Archive、group、group 顺序、名称来源、自动检查点记录和串行原子写入 |
+| Session automation | `apps/server/src/session-automation.ts`、`session-automation-settings.ts` | 检查点任务队列、对话摘要、命名与分组提示词、模型请求、结果解析与写入；设置默认值、归一化与保存校验 |
 | Workspace Notebook | `apps/server/src/workspace-notebook.ts` | Workspace 临时笔记的读取与串行原子写入 |
 | Workspace Memory | `apps/server/src/workspace-memory.ts`、`memory-settings.ts`、`memory-routes.ts`、`agent-tools/memory.ts`、`agent-tools/memory-prompt.ts` | 默认值与覆盖选项、记忆条目、用户确认、来源检查、主动提议提示词和请求时召回 |
 | File search | `apps/server/src/file-search.ts` | Workspace 文件清单缓存、关键词打分与输入框文件补全查询 |
@@ -366,6 +367,18 @@ Composer 的文件补全调用 `FileSearchIndex.search()`。每个 Workspace 在
 - 空关键词返回层级最浅的文件，用于刚输入 `@` 时展示候选。
 - 返回内容包含 `matches`、`total`、`truncated`、`source`、`builtAt` 与 `cached`，`source` 取 `rg`、`git` 或 `walk`。
 
+### Session automation
+
+普通 Session 在 `agent_settled`（`aborted` 为 false）后启动检查点任务。`AgentService` 从当前 branch 的 display projection 计算检查点编号（user message 条数，不包含 steering message），组装 `AutomationTarget`：Session 当前模型、前三条 user message 与最近一条 assistant 文本、`applyName` 与 `groupsChanged` 回调。`SessionAutomationService` 按 Session 串行排队，异步执行，不改变 Session 运行状态。
+
+检查点任务读取 `preferences.sessionAutomation` 和 Session metadata。命名条件：开关开启、检查点编号在 1 到 3、`nameSource` 不为 `user`、该编号未在 `autoNameTurns` 中。分组条件：开关开启、编号在 1 到 3、`groups` 为空、Workspace 至少有一个 group、编号未在 `autoGroupTurns` 中。
+
+模型请求通过 `SettingsService.modelRuntime.completeSimple()` 发出，`maxTokens` 为 128，不设置 `reasoning`，超时 20 秒。辅助模型从 `preferences.sessionAutomation.utilityModel` 解析，值为空或模型不存在时使用 Session 当前模型。命名提示词来自设置模板，分组提示词固定；两者共用 `buildConversationDigest()` 生成的对话摘要（前三条 user message 与最近一条 assistant 文本，逐条与整体截断）。
+
+命名结果经 `parseSessionTitle()` 规范化后调用 `handle.session.setSessionName()`，触发 `session_info_changed`。分组结果经 `matchSessionGroup()` 匹配已有 group 名称后写入 Session metadata。结果应用前重新读取设置与 metadata：开关已关闭、用户已改名或 group 已变更时丢弃对应结果。检查点编号无论成败都写入 `autoNameTurns` 或 `autoGroupTurns`；Rollback 截短分支后，下一次检查点删除大于当前编号的记录。
+
+`POST /api/workspaces/:workspaceId/sessions/:sessionId/autoname` 调用 `AgentService.autoName()`，直接执行一次命名请求，忽略开关与 `nameSource`，不写入检查点记录。
+
 ### Snapshot
 
 连接成功后，Server 立即发送 snapshot。Snapshot message 来源是当前活动 branch 的 display projection；每条持久化 message 附加短 Message ID 和 source entry ID，assistant message 还附加 model context window。普通连接从最新约 100 条 messages 所在的 turn boundary 开始发送。带 `message` query 的 permalink 连接从包含目标 Message ID 的页面开始发送；带 `start` query 的缓存恢复连接从浏览器已经加载的全局 offset 开始发送。连接后的首次 snapshot、分页后的 snapshot 以及 rollback、restore、resource reload 后的 snapshot 包含完整 display window；带 `stream=2` query 的连接在运行期间接收的后续权威 snapshot 只包含上次投递之后新增的 messages，并用 `messageSliceOffset` 标明该 slice 的全局起点。连接未带 `stream=2` 时，Server 按旧协议发送完整 display window 和携带完整 partial message 的 `message_update`，因此服务更新前进行的旧页面继续正常工作。若连接建立时 Session 正在生成回复，Server 在初始 snapshot 之后补发一次携带完整 partial message 的 `message_start`，使新连接补齐已经生成的内容，随后继续接收增量 `message_update`。
@@ -508,7 +521,7 @@ AgentSession 通过 `createAgentSession({ modelRuntime: settings.modelRuntime })
 
 Global settings 分布在以下文件：
 
-- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认、模型预设和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
+- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认、模型预设、Session automation 和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
 - Enabled models、default provider/model/thinking、queue modes、compaction 和 retry：`PI_ARK_AGENT_DIR/settings.json`。
 - Credentials：`PI_ARK_AGENT_DIR/auth.json`。
 - Custom models：`PI_ARK_AGENT_DIR/models.json`。
@@ -703,7 +716,7 @@ Workspace 注册记录的 `memoryStoreId` 指向对应的 Memory 文件。新注
 | `<workspace>/.pi/skills/` | 兼容位置，Pi 自身读取的 Workspace skill |
 | `<workspace>/.pi/mcp.json` | 兼容位置，项目级 MCP server 定义 |
 | `<workspace>/.agents/skills/` | 兼容位置，Pi 从工作区到仓库根目录读取的 skill |
-| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups、group definitions 与 Session 的 prompt cache retention 覆盖 |
+| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups 与 group 顺序、Session 的 prompt cache retention 覆盖、名称来源（`nameSource`）、自动命名与自动分组已处理的检查点编号（`autoNameTurns`、`autoGroupTurns`） |
 | `<workspace>/.pi-ark/settings.json` | Workspace 级删除审批覆盖；缺失 `approvals` 时继承全局 |
 | `<workspace>/.pi-ark/attachments/<session>/` | Session attachments |
 
@@ -819,6 +832,7 @@ interface TerminalInfo {
 | GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
 | PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
+| GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题与自动分组设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名提示词占位符与辅助模型是否属于已启用模型 |
 | GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
 | GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令、latest release 和 `updateProgress` |
@@ -865,6 +879,8 @@ Skills、MCP 与 Extensions 的列表端点要求 `workspaceId`。MCP server 名
 | POST | `/api/workspaces/:workspaceId/sessions/:sessionId/queue/merge-follow-ups` | 按顺序合并全部 Follow-up，并返回权威 Queue state |
 | GET/POST | `/api/workspaces/:workspaceId/session-groups` | List 或 create group |
 | PATCH/DELETE | `/api/workspaces/:workspaceId/session-groups/:groupId` | Rename 或 delete group |
+| POST | `/api/workspaces/:workspaceId/session-groups/:groupId/move` | Body 为 `{ direction: "up" \| "down" }`，移动 group 在侧栏中的位置并返回完整 group 列表 |
+| POST | `/api/workspaces/:workspaceId/sessions/:sessionId/autoname` | 立即生成一次 Session 标题，返回 `{ name }`；子 Session 返回 `409`，模型请求失败返回 `502` |
 
 Session 资源刷新返回 `204` 表示成功。目标 Session 忙碌或属于子 Session 时，返回 `409`。同一 Session 的并发刷新请求也返回 `409`。扩展加载出错时，在替换 runtime 之前返回 `422`，响应的 `error` 字段包含加载诊断。
 
@@ -905,6 +921,7 @@ Server messages：
 - `error`
 - `ping`，Server 每 15 秒发送一次，Web 只用于刷新连接活跃时间
 - `session-deleted`
+- `session-meta`，自动分组结果写入后发送，`groups` 为 Session 当前的 group ID 列表
 
 ### Terminal
 

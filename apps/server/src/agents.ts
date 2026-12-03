@@ -26,6 +26,7 @@ import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js
 import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_STATE_TYPE, QUESTION_TOOLS, questionToken, settledQuestionIds, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
 import { SubagentService, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
 import { resolveModelPreset, THINKING_LEVELS, type ModelPresetSettings } from "./model-presets.js";
+import { SessionAutomationService, type AutomationTarget } from "./session-automation.js";
 import { type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
 import { createResourceLoader as createWorkspaceResourceLoader } from "./resource-loader.js";
@@ -171,6 +172,7 @@ export class AgentService {
   /** Session model preset selections, mirroring Session metadata for synchronous snapshots. */
   private readonly sessionPresets = new Map<string, string>();
   readonly subagents: SubagentService;
+  private readonly sessionAutomation: SessionAutomationService;
   private readonly scheduledSnapshots = new WeakSet<AgentHandle>();
   private readonly fullSnapshots = new WeakSet<AgentHandle>();
 
@@ -190,6 +192,15 @@ export class AgentService {
       this.assertRuntimeAvailable(handle);
       return handle.session;
     }, async (workspace, parent, tierNames) => this.delegationTargets(workspace, parent, tierNames));
+    this.sessionAutomation = new SessionAutomationService({
+      loadSettings: async () => (await loadGlobalPreferences()).sessionAutomation,
+      readMetadata: async (workspace, sessionId) => (await getSessionMetadata(workspace))[sessionId],
+      writeMetadata: (workspace, sessionId, patch) => setSessionMetadata(workspace, sessionId, patch),
+      listGroups: (workspace) => listSessionGroups(workspace),
+      groupExamples: (workspace) => this.groupExamples(workspace),
+      resolveModel: (reference) => this.settings.modelRuntime.getModel(reference.provider, reference.id),
+      complete: (model, prompt, signal) => this.settings.modelRuntime.completeSimple(model, { messages: [{ role: "user", content: prompt, timestamp: Date.now() }] }, { maxTokens: 128, signal }),
+    });
   }
 
   private key(workspace: WorkspaceDefinition, sessionId: string): string {
@@ -260,10 +271,55 @@ export class AgentService {
       if (patch.groups.some((groupId) => !knownGroups.has(groupId))) throw Object.assign(new Error("Unknown session group"), { statusCode: 400 });
       patch.groups = [...new Set(patch.groups)];
     }
-    const metadataPatch = Object.fromEntries(Object.entries(patch).filter(([key]) => key !== "name")) as { pinned?: boolean; archived?: boolean; groups?: string[] };
+    const metadataPatch = { ...Object.fromEntries(Object.entries(patch).filter(([key]) => key !== "name")) as { pinned?: boolean; archived?: boolean; groups?: string[] }, ...(patch.name !== undefined ? { nameSource: "user" as const } : {}) };
     const current = (await getSessionMetadata(workspace))[sessionId] || { pinned: false, archived: false, groups: [], updatedAt: new Date(0).toISOString() };
     const metadata = Object.keys(metadataPatch).length ? await setSessionMetadata(workspace, sessionId, metadataPatch) : current;
     return { name: handle?.session.sessionName || info?.name, ...metadata };
+  }
+
+  /** Runs the naming request for one Session on user request, ignoring the switch and the rename lock. */
+  async autoName(workspace: WorkspaceDefinition, sessionId: string): Promise<{ name: string }> {
+    const handle = await this.getOrOpen(workspace, sessionId);
+    return this.sessionAutomation.runManual(this.automationTarget(handle));
+  }
+
+  /** Builds the checkpoint input from the current branch and the Session metadata. */
+  private automationTarget(handle: AgentHandle): AutomationTarget {
+    const messages = this.snapshotMessages(handle);
+    const users = messages.filter((message) => message.role === "user" && !("steering" in message && message.steering));
+    const assistant = [...messages].reverse().find((message) => message.role === "assistant");
+    const runtime: SettingsService["modelRuntime"] | undefined = this.settings.modelRuntime;
+    const sessionModel = handle.session.model;
+    return {
+      workspace: handle.workspace,
+      sessionId: handle.session.sessionId,
+      turn: users.length,
+      title: handle.session.sessionName || "",
+      isSubagent: Boolean(this.subagents.store.state(handle.workspace, handle.session.sessionId).origin),
+      sessionModel: sessionModel && runtime?.getProvider(sessionModel.provider) ? sessionModel : undefined,
+      messages: [
+        ...users.slice(0, 3).map((message) => ({ role: "user" as const, text: userMessageText(message) })),
+        ...(assistant ? [{ role: "assistant" as const, text: messageContentText(assistant) }] : []),
+      ],
+      applyName: (name) => { if (!handle.closing) handle.session.setSessionName(name); },
+      groupsChanged: (groupIds) => this.broadcast(handle, { type: "session-meta", groups: groupIds }),
+    };
+  }
+
+  /** Titles of the most recent Sessions in each group, used to describe groups to the model. */
+  private async groupExamples(workspace: WorkspaceDefinition): Promise<Map<string, string[]>> {
+    const examples = new Map<string, string[]>();
+    for (const session of await this.list(workspace)) {
+      if (session.archived || session.subagentOrigin || session.groups.length === 0) continue;
+      const title = (session.name || session.firstMessage || "").trim();
+      if (!title) continue;
+      for (const groupId of session.groups) {
+        const titles = examples.get(groupId) ?? [];
+        if (titles.length < 3) titles.push(title.slice(0, 120));
+        examples.set(groupId, titles);
+      }
+    }
+    return examples;
   }
 
   async setModel(workspace: WorkspaceDefinition, sessionId: string, provider: string, modelId: string): Promise<void> {
@@ -326,10 +382,11 @@ export class AgentService {
     if (!path) throw new Error("Session storage is unavailable");
     const source = (await getSessionMetadata(workspace))[sessionId];
     const groups = source?.groups || [];
+    const forkedName = handle.session.sessionName ? `${handle.session.sessionName} (fork)` : "";
     const forkedManager = SessionManager.open(path, sessionDirectory);
-    if (groups.length || source?.cacheRetention || source?.modelPreset) await setSessionMetadata(workspace, forkedManager.getSessionId(), { ...(groups.length ? { groups } : {}), ...(source?.cacheRetention ? { cacheRetention: source.cacheRetention } : {}), ...(source?.modelPreset ? { modelPreset: source.modelPreset } : {}) });
+    if (groups.length || source?.cacheRetention || source?.modelPreset || forkedName) await setSessionMetadata(workspace, forkedManager.getSessionId(), { ...(groups.length ? { groups } : {}), ...(source?.cacheRetention ? { cacheRetention: source.cacheRetention } : {}), ...(source?.modelPreset ? { modelPreset: source.modelPreset } : {}), ...(forkedName ? { nameSource: "user" as const } : {}) });
     const forked = await this.instantiate(workspace, forkedManager);
-    if (handle.session.sessionName) forked.session.setSessionName(`${handle.session.sessionName} (fork)`);
+    if (forkedName) forked.session.setSessionName(forkedName);
     cacheRetention.setOverride(forked.session.sessionId, source?.cacheRetention);
     return { id: forked.session.sessionId };
   }
@@ -1065,6 +1122,7 @@ export class AgentService {
       }
     } else for (const [client, state] of handle.clients) if (!state.leafEntryId && !state.snapshotsOnly) send(client, { type: "agent-event", event });
     if (event.type === "message_end" || event.type === "agent_settled" || event.type === "compaction_end" || event.type === "session_info_changed") this.scheduleSnapshot(handle, event.type === "compaction_end");
+    if (event.type === "agent_settled" && !event.aborted && !handle.closing) void this.sessionAutomation.onSettled(this.automationTarget(handle));
   }
 
   private setRuntimeStatus(handle: AgentHandle, state: SessionRuntimeState, errorMessage?: string): void {

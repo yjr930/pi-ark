@@ -310,13 +310,17 @@ Sessions 标题右侧的四个按钮从左到右依次是显示归档 Session、
 
 Delete 会影响 Session 数据。确认对话框会显示即将删除的 Session 名称。
 
+开启自动标题后，普通 Session 在第 1、第 2、第 3 个 turn 结束时自动生成标题。手动重命名过的 Session 不再自动改名。[`/autoname`](#发送-message) 命令可以随时对当前 Session 重新生成一次标题。
+
 每个 Session row 使用单行布局，较长标题会省略。列表不直接显示更新时间；将鼠标停在 Session row 上时，浏览器 tooltip 按 `Last Updated: xxxx-xx-xx xx:xx:xx` 显示最近更新时间。
 
 Session row 会显示当前状态：旋转图标表示 Agent 正在运行；绿色圆点表示该 Session 处于 Ready 且有尚未查看的新输出；感叹号表示最近一次 Agent run 发生错误。Running 和 Error 期间暂时隐藏绿色圆点，未查看的输出记录继续保留，回到 Ready 后恢复对应的提示。在可见的 Agent 页面查看该 Session 后，浏览器确认当时的更新序号，圆点随之消失。较旧的状态响应会保留已经确认的查看进度。这份查看记录保存在当前浏览器页面的内存中，切换 Workspace 后返回仍然保留，刷新页面后重新加载。Error 图标会保留到下一次运行更新状态。Session 存在待答的阻塞问题时，Session row 显示提问图标。
 
 ### 使用 Session group
 
-点击 Sessions 标题栏的 New session group 图标创建 group。每个 group 可以重命名或删除。Manage groups 允许同一个 Session 同时加入多个 group。
+点击 Sessions 标题栏的 New session group 图标创建 group。每个 group 可以重命名或删除，并可以通过 group 菜单的 Move up 与 Move down 调整在侧栏中的顺序。Manage groups 允许同一个 Session 同时加入多个 group。
+
+开启自动分组后，未分组的普通 Session 会在第 1、第 2、第 3 个 turn 结束时尝试归入已有的 group；没有合适的 group 时保持未分组。自动分组结果在下一次侧栏刷新时显示。
 
 ### 使用 Notebook
 
@@ -354,7 +358,7 @@ pi-ark://workspace/<workspace-id>/session/<session-id>/message/<message-id>
 
 Composer 为空时显示 `Send message here`。在 composer 中输入内容并按 Enter。使用 Shift+Enter 添加换行。输入法候选状态中的 Enter 交给输入法处理。发送后，user message 会立即显示在 conversation 中。
 
-输入 `/` 会打开内置命令、skill 与扩展命令列表，输入 `$` 打开 MCP server 列表，输入 `@` 打开当前 Workspace 的文件列表。继续输入关键词收窄候选；`$` 后面写 `server/` 可以列出该 server 的工具。用 ArrowUp 和 ArrowDown 选择，Enter 或 Tab 插入，Esc 关闭。内置命令包括 `/compact` 和 `/reload`。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。
+输入 `/` 会打开内置命令、skill 与扩展命令列表，输入 `$` 打开 MCP server 列表，输入 `@` 打开当前 Workspace 的文件列表。继续输入关键词收窄候选；`$` 后面写 `server/` 可以列出该 server 的工具。用 ArrowUp 和 ArrowDown 选择，Enter 或 Tab 插入，Esc 关闭。内置命令包括 `/autoname`、`/compact` 和 `/reload`。要在当前 Session 生成一份新的标题，输入 `/autoname` 并按 Enter；命令不接受参数，会话空闲时立即执行，完成后标题与侧栏条目更新。Skill 插入 `/skill:name`，扩展命令插入 `/name`，MCP 候选插入 `$server` 或 `$server/tool`，文件候选插入 `@relative/path`。
 
 要刷新当前主 Session 的工具，请从 `/` 候选中选中 `/reload`，插入后再按 Enter 执行。命令不接受参数。Pi-Ark 会重新加载会话资源（扩展、MCP 配置、Skills 和项目上下文文件，例如 `AGENTS.md`）。执行后 conversation 末尾立即显示 `Reloading session resources` 进度行；完成后该行更新为 `Session resources reloaded` 和耗时，失败时显示 `Reload failed` 和原因。Session 有未完成的工作或队列消息时，请等待处理完成后重试；还有待答的阻塞问题时，请先回答或选择 Unanswered。
 
@@ -657,6 +661,17 @@ PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 ```
 
 在服务器编辑文件后点击 Refresh 更新预览。Preview 还包含 pi 内置说明、tools、context files、skills 和当前 Workspace path，其中的文件工具与 Session 一致（`read`、`bash`、`edit` 和 `write`）。
+
+### Agent behavior → Session automation
+
+Session automation 控制自动标题与自动分组：
+
+- Utility model：命名与分组请求使用的模型。Same as the Session 沿用当前 Session 的模型。
+- Automatic session titles：开启后，普通 Session 在第 1、第 2、第 3 个 turn 结束时生成标题。手动改过标题的 Session 不再自动改名。
+- Automatic session grouping：开启后，未分组的普通 Session 在同样的检查点尝试归入已有的 group。
+- Naming prompt：发送给模型的命名提示词。用 `{{conversation}}` 标记对话内容的位置。
+
+Utility model 与两个开关在更改后立即保存。编辑 Naming prompt 后点击 Save naming prompt，Cancel 恢复已保存内容，Reset to default 恢复内置模板。保存后的设置从下一个 turn 开始生效。
 
 ### Agent behavior → Agent defaults
 

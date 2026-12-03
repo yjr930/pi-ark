@@ -8,6 +8,8 @@ import { normalizeMemoryDefaults, validateMemorySettingsPatch, type MemorySettin
 import { normalizeTerminalSettings, resolveTerminalShell, validateTerminalSettings, type TerminalSettings } from "./terminal-shells.js";
 import { DEFAULT_DELETE_COMMAND_DENY_MESSAGE, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode, type DeleteCommandApprovalSettings } from "./tool-approvals.js";
 import { defaultModelPresetSettings, normalizeModelPresetSettings, type ModelPresetSettings } from "./model-presets.js";
+import { normalizeSessionAutomationSettings, type SessionAutomationSettings } from "./session-automation-settings.js";
+export type { SessionAutomationModelReference, SessionAutomationSettings } from "./session-automation-settings.js";
 export type { CacheRetentionValue } from "./cache-retention.js";
 export type { ModelPreset, ModelPresetModelReference, ModelPresetSettings, ModelPresetTier, PresetThinkingLevel } from "./model-presets.js";
 export type { MemorySettings } from "./memory-settings.js";
@@ -46,6 +48,8 @@ export interface GlobalPreferences {
   approvals: ApprovalSettings;
   /** Model presets that define the tiers a delegation can choose from. */
   modelPresets: ModelPresetSettings;
+  /** Automatic Session titles and grouping, shared by all workspaces. */
+  sessionAutomation: SessionAutomationSettings;
   /** Prompt cache retention requested for model requests that a Session does not override. */
   cacheRetention: CacheRetentionValue;
 }
@@ -181,6 +185,7 @@ function normalizeGlobalPreferences(input?: Partial<GlobalPreferences>): GlobalP
     memory: normalizeMemoryDefaults(input?.memory),
     approvals: normalizeApprovalSettings(input?.approvals),
     modelPresets: input?.modelPresets === undefined ? defaultModelPresetSettings() : normalizeModelPresetSettings(input.modelPresets),
+    sessionAutomation: normalizeSessionAutomationSettings(input?.sessionAutomation),
     cacheRetention: parseCacheRetention(input?.cacheRetention) ?? "short",
   };
 }
@@ -303,8 +308,15 @@ export async function saveTerminalSettings(input: TerminalSettings): Promise<Ter
   return next.preferences.terminal;
 }
 
-export async function saveGlobalSystemPrompt(input: GlobalPreferences["agent"]["systemPrompt"]): Promise<GlobalPreferences> {
-  if (typeof input.append !== "string" || input.append.length > 100000) throw Object.assign(new Error("System prompt append must be 100000 characters or fewer"), { statusCode: 400 });
+export async function saveSessionAutomationSettings(input: SessionAutomationSettings): Promise<SessionAutomationSettings> {
+  const next = await updateGlobalConfig((current) => ({
+    ...current,
+    preferences: { ...normalizeGlobalPreferences(current.preferences), sessionAutomation: normalizeSessionAutomationSettings(input) },
+  }));
+  return next.preferences.sessionAutomation;
+}
+
+export async function saveGlobalSystemPrompt(input: GlobalPreferences["agent"]["systemPrompt"]): Promise<GlobalPreferences> {  if (typeof input.append !== "string" || input.append.length > 100000) throw Object.assign(new Error("System prompt append must be 100000 characters or fewer"), { statusCode: 400 });
   const next = await updateGlobalConfig((current) => {
     const preferences = normalizeGlobalPreferences(current.preferences);
     return { ...current, preferences: { ...preferences, agent: { ...preferences.agent, systemPrompt: { append: input.append } } } };

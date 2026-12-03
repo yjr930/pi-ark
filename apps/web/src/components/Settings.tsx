@@ -16,6 +16,7 @@ import { ExtensionsSettings } from "./ExtensionsSettings";
 import { SkillsSettings } from "./SkillsSettings";
 import { SubscriptionLogin } from "./SubscriptionLogin";
 import { TerminalSettings } from "./TerminalSettings";
+import { SessionAutomationSettings } from "./SessionAutomationSettings";
 import type { TerminalSettingsHandle } from "./TerminalSettings";
 
 const categories = [
@@ -621,6 +622,7 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
               <div className="system-prompt-view"><div className="system-prompt-toolbar"><span className="system-prompt-mode">Effective system prompt</span><button type="button" className="secondary-button system-prompt-edit" disabled={promptRefreshing} onClick={() => void refreshGlobalPrompt()}>{promptRefreshing ? <LoaderCircle size={13} /> : <RefreshCw size={13} />}Refresh</button></div><pre>{promptRefreshing ? "Loading effective prompt…" : globalSystemPrompt.content || "Refresh to load the effective prompt."}</pre></div>
             </details>
           </section>
+          {global && modelPreferences && <SessionAutomationSettings settings={global.sessionAutomation} models={modelPreferences.models} disabled={saving} onSaved={(settings, message) => { setGlobal((current) => current ? { ...current, sessionAutomation: settings } : current); setNotice({ kind: "success", text: message }); }} />}
           <section className="settings-section">
             <div className="settings-section-title"><SlidersHorizontal size={17} /><div><h3>Agent defaults</h3><p>Conversation behavior shared by all workspaces.</p></div></div>
             <div className="settings-grid">

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { builtinCommandItems, compactCommandInstructions, reloadCommandArguments, withBuiltinCommands } from "../apps/web/src/slash-commands.ts";
+import { autonameCommandArguments, builtinCommandItems, compactCommandInstructions, reloadCommandArguments, withBuiltinCommands } from "../apps/web/src/slash-commands.ts";
 
 assert.deepEqual(builtinCommandItems.map(({ label, kind, status, insert }) => ({ label, kind, status, insert })), [
+  { label: "autoname", kind: "command", status: "Built-in", insert: "/autoname" },
   { label: "compact", kind: "command", status: "Built-in", insert: "/compact" },
   { label: "reload", kind: "command", status: "Built-in", insert: "/reload" },
 ]);
@@ -12,6 +13,7 @@ assert.deepEqual(withBuiltinCommands([
   { id: "skill:reload", kind: "skill", label: "reload", insert: "/skill:reload" },
   { id: "command:reload-project", kind: "command", label: "reload-project", insert: "/reload-project" },
 ]).map(({ insert, status }) => [insert, status]), [
+  ["/autoname", "Built-in"],
   ["/compact", "Built-in"],
   ["/reload", "Built-in"],
   ["/skill:reload", undefined],
@@ -38,3 +40,10 @@ assert.equal(reloadCommandArguments("/ reload"), null);
 assert.equal(reloadCommandArguments("/skill:reload"), null);
 assert.equal(reloadCommandArguments("Try /reload"), null);
 assert.equal(reloadCommandArguments(""), null);
+
+assert.equal(autonameCommandArguments("/autoname"), "");
+assert.equal(autonameCommandArguments("  /autoname \t\n  "), "");
+assert.equal(autonameCommandArguments("/autoname now"), "now");
+assert.equal(autonameCommandArguments("/autonamed"), null);
+assert.equal(autonameCommandArguments("/ autoname"), null);
+assert.equal(autonameCommandArguments("autoname"), null);

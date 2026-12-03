@@ -4,9 +4,17 @@ import { parseCacheRetention, type CacheRetentionValue } from "./cache-retention
 import { ensureWorkspaceState, type WorkspaceDefinition } from "./config.js";
 
 export interface SessionGroup { id: string; name: string }
-export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; modelPreset?: string; updatedAt: string }
+export type SessionNameSource = "auto" | "user";
+export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; modelPreset?: string; nameSource?: SessionNameSource; autoNameTurns?: number[]; autoGroupTurns?: number[]; updatedAt: string }
+export type SessionMetadataPatch = Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention" | "modelPreset" | "nameSource" | "autoNameTurns" | "autoGroupTurns">>;
 interface SessionMetadataStore { version: 2; groups: SessionGroup[]; sessions: Record<string, SessionMetadata> }
 const writeQueues = new Map<string, Promise<unknown>>();
+
+/** Checkpoint numbers are the completed turns that automation has already handled. */
+export function normalizeAutomationTurns(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((turn): turn is number => Number.isInteger(turn) && turn >= 1 && turn <= 3))].sort((left, right) => left - right);
+}
 
 function metadataPath(workspace: WorkspaceDefinition): string {
   return join(workspace.path, ".pi-ark", "sessions-meta.json");
@@ -14,7 +22,10 @@ function metadataPath(workspace: WorkspaceDefinition): string {
 
 function normalizeMetadata(value: Partial<SessionMetadata> | undefined): SessionMetadata {
   const retention = parseCacheRetention(value?.cacheRetention);
-  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), ...(typeof value?.modelPreset === "string" && value.modelPreset ? { modelPreset: value.modelPreset } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
+  const nameSource = value?.nameSource === "auto" || value?.nameSource === "user" ? value.nameSource : undefined;
+  const autoNameTurns = normalizeAutomationTurns(value?.autoNameTurns);
+  const autoGroupTurns = normalizeAutomationTurns(value?.autoGroupTurns);
+  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), ...(typeof value?.modelPreset === "string" && value.modelPreset ? { modelPreset: value.modelPreset } : {}), ...(nameSource ? { nameSource } : {}), ...(autoNameTurns.length ? { autoNameTurns } : {}), ...(autoGroupTurns.length ? { autoGroupTurns } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
 }
 
 async function readStore(workspace: WorkspaceDefinition): Promise<SessionMetadataStore> {
@@ -54,10 +65,10 @@ export async function getSessionMetadata(workspace: WorkspaceDefinition): Promis
   return (await readStore(workspace)).sessions;
 }
 
-export async function setSessionMetadata(workspace: WorkspaceDefinition, sessionId: string, patch: Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention" | "modelPreset">>): Promise<SessionMetadata> {
+export async function setSessionMetadata(workspace: WorkspaceDefinition, sessionId: string, patch: SessionMetadataPatch): Promise<SessionMetadata> {
   return updateStore(workspace, (store) => {
     const previous = normalizeMetadata(store.sessions[sessionId]);
-    const metadata = { ...previous, ...patch, groups: patch.groups ? [...new Set(patch.groups)] : previous.groups, updatedAt: new Date().toISOString() };
+    const metadata = { ...previous, ...patch, groups: patch.groups ? [...new Set(patch.groups)] : previous.groups, ...(patch.autoNameTurns ? { autoNameTurns: normalizeAutomationTurns(patch.autoNameTurns) } : {}), ...(patch.autoGroupTurns ? { autoGroupTurns: normalizeAutomationTurns(patch.autoGroupTurns) } : {}), updatedAt: new Date().toISOString() };
     if (!metadata.cacheRetention) delete metadata.cacheRetention;
     if (!metadata.modelPreset) delete metadata.modelPreset;
     store.sessions[sessionId] = metadata;
@@ -108,5 +119,19 @@ export async function deleteSessionGroup(workspace: WorkspaceDefinition, groupId
     if (!store.groups.some((group) => group.id === groupId)) throw Object.assign(new Error("Unknown session group"), { statusCode: 404 });
     store.groups = store.groups.filter((group) => group.id !== groupId);
     for (const metadata of Object.values(store.sessions)) metadata.groups = metadata.groups.filter((id) => id !== groupId);
+  });
+}
+
+/** Moves a group one position in the sidebar order and returns the new order. */
+export async function moveSessionGroup(workspace: WorkspaceDefinition, groupId: string, direction: "up" | "down"): Promise<SessionGroup[]> {
+  return updateStore(workspace, (store) => {
+    const index = store.groups.findIndex((group) => group.id === groupId);
+    if (index < 0) throw Object.assign(new Error("Unknown session group"), { statusCode: 404 });
+    const target = direction === "up" ? index - 1 : index + 1;
+    if (target >= 0 && target < store.groups.length) {
+      const [group] = store.groups.splice(index, 1);
+      store.groups.splice(target, 0, group);
+    }
+    return store.groups.map((group) => ({ ...group }));
   });
 }

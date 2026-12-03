@@ -8,7 +8,8 @@ import { AgentService } from "./agents.js";
 import { AuthFlowService } from "./auth-flows.js";
 import { AuthService } from "./auth.js";
 import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveCacheRetentionPreference, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
-import { createSessionGroup, deleteSessionGroup, listSessionGroups, renameSessionGroup } from "./session-metadata.js";
+import { createSessionGroup, deleteSessionGroup, listSessionGroups, moveSessionGroup, renameSessionGroup } from "./session-metadata.js";
+import { DEFAULT_AUTO_NAME_PROMPT } from "./session-automation-settings.js";
 import { getApprovalSettingsView, saveWorkspaceApprovalSettings } from "./approval-settings.js";
 import { McpService } from "./mcp.js";
 import { SkillService } from "./skills.js";
@@ -161,6 +162,8 @@ registerMemoryRoutes(app, {
   sourceStatus: (workspace, source) => agents.memorySourceStatus(workspace, source),
 });
 app.get("/api/settings/global", async () => settings.getGlobal());
+app.get("/api/settings/session-automation", async () => ({ settings: (await loadGlobalPreferences()).sessionAutomation, defaultPrompt: DEFAULT_AUTO_NAME_PROMPT }));
+app.put<{ Body: unknown }>("/api/settings/session-automation", async (request) => ({ settings: await settings.saveSessionAutomation(request.body), defaultPrompt: DEFAULT_AUTO_NAME_PROMPT }));
 app.get<{ Querystring: { latest?: string } }>("/api/settings/release", async (request) => piCore.info(request.query.latest === "true"));
 app.post("/api/settings/release/update", async () => piCore.update());
 app.post("/api/settings/release/restart", async () => piCore.restartAfterUpdate());
@@ -297,6 +300,12 @@ app.get<{ Params: { workspaceId: string } }>("/api/workspaces/:workspaceId/sessi
 app.post<{ Params: { workspaceId: string }; Body: { name: string } }>("/api/workspaces/:workspaceId/session-groups", async (request, reply) => reply.code(201).send(await createSessionGroup(workspaces.get(request.params.workspaceId), request.body?.name)));
 app.patch<{ Params: { workspaceId: string; groupId: string }; Body: { name: string } }>("/api/workspaces/:workspaceId/session-groups/:groupId", async (request) => renameSessionGroup(workspaces.get(request.params.workspaceId), request.params.groupId, request.body?.name));
 app.delete<{ Params: { workspaceId: string; groupId: string } }>("/api/workspaces/:workspaceId/session-groups/:groupId", async (request, reply) => { await deleteSessionGroup(workspaces.get(request.params.workspaceId), request.params.groupId); return reply.code(204).send(); });
+app.post<{ Params: { workspaceId: string; groupId: string }; Body: { direction?: unknown } }>("/api/workspaces/:workspaceId/session-groups/:groupId/move", async (request) => {
+  const direction = request.body?.direction;
+  if (direction !== "up" && direction !== "down") throw Object.assign(new Error("Direction must be up or down"), { statusCode: 400 });
+  return { groups: await moveSessionGroup(workspaces.get(request.params.workspaceId), request.params.groupId, direction) };
+});
+app.post<{ Params: { workspaceId: string; sessionId: string } }>("/api/workspaces/:workspaceId/sessions/:sessionId/autoname", async (request) => agents.autoName(workspaces.get(request.params.workspaceId), request.params.sessionId));
 app.post<{ Params: { workspaceId: string; sessionId: string }; Body: { entryId: string } }>("/api/workspaces/:workspaceId/sessions/:sessionId/fork", async (request, reply) => reply.code(201).send(await agents.fork(workspaces.get(request.params.workspaceId), request.params.sessionId, request.body?.entryId)));
 app.post<{ Params: { workspaceId: string; sessionId: string }; Body: { entryId?: string } }>("/api/workspaces/:workspaceId/sessions/:sessionId/rollback", async (request) => agents.rollbackLatest(workspaces.get(request.params.workspaceId), request.params.sessionId, request.body?.entryId));
 app.post<{ Params: { workspaceId: string; sessionId: string } }>("/api/workspaces/:workspaceId/sessions/:sessionId/rollback/restore", async (request, reply) => { await agents.restoreRollback(workspaces.get(request.params.workspaceId), request.params.sessionId); return reply.code(204).send(); });

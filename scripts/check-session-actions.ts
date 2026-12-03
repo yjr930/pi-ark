@@ -15,7 +15,7 @@ const { SettingsService } = await import("../apps/server/src/settings.ts");
 const { WorkspaceService } = await import("../apps/server/src/workspaces.ts");
 try {
   await mkdir(process.env.PI_ARK_AGENT_DIR, { recursive: true });
-  await writeFile(join(process.env.PI_ARK_HOME, "config.json"), JSON.stringify({ tls: { keyPath: "/tmp/key", certPath: "/tmp/cert" }, auth: { username: "check", passwordHash: "check" }, workspaces: [workspace] }));
+  await writeFile(join(process.env.PI_ARK_HOME, "config.json"), JSON.stringify({ tls: { keyPath: "/tmp/key", certPath: "/tmp/cert" }, auth: { username: "check", passwordHash: "check" }, workspaces: [workspace], preferences: { sessionAutomation: { autoName: { enabled: false }, autoGroup: { enabled: false } } } }));
   const sessionDirectory = join(directory, ".pi-ark", "sessions");
   const compactedManager = SessionManager.create(directory, sessionDirectory);
   compactedManager.appendMessage({ role: "user", content: "Original history", timestamp: 100 });

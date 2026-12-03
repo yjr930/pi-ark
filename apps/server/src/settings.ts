@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type AgentSession, type ScopedModel } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { loadConfig, loadGlobalPreferences, piArkAgentDir, saveModelPresetSettings } from "./config.js";
+import { loadConfig, loadGlobalPreferences, piArkAgentDir, saveModelPresetSettings, saveSessionAutomationSettings } from "./config.js";
+import { validateSessionAutomationSettings, type SessionAutomationSettings } from "./session-automation-settings.js";
 import { resolveModelPreset, resolveModelPresetTier, validateModelPresetSettings, type ModelPreset, type ModelPresetSettings, type ModelPresetTier, type PresetThinkingLevel } from "./model-presets.js";
 import { applyCacheRetention, cacheRetention } from "./cache-retention.js";
 import type { AuthFlowInteraction } from "./auth-flows.js";
@@ -246,6 +247,17 @@ export class SettingsService {
     const model = tier.model ? await this.resolveModel(tier.model.provider, tier.model.id) : input.parentModel;
     const thinkingLevel = clampThinkingLevel(model, tier.thinkingLevel ?? input.parentThinkingLevel) as PresetThinkingLevel;
     return { preset, tier, model, thinkingLevel };
+  }
+
+  /** Validates the utility model against the enabled models, then stores the automation settings. */
+  async saveSessionAutomation(input: unknown): Promise<SessionAutomationSettings> {
+    const automation = validateSessionAutomationSettings(input);
+    if (automation.utilityModel) {
+      const scope = await this.getModelScope();
+      const { provider, id } = automation.utilityModel;
+      if (!scope.enabled.some((model) => model.provider === provider && model.id === id)) throw Object.assign(new Error("Utility model must be an enabled model"), { statusCode: 400 });
+    }
+    return saveSessionAutomationSettings(automation);
   }
 
   async getModelPreferences() {

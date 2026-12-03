@@ -558,7 +558,19 @@ export interface GlobalPreferences {
   terminal: TerminalSettings;
   approvals: DeleteCommandApprovalSettings;
   modelPresets: ModelPresetSettings;
+  sessionAutomation: SessionAutomationSettings;
   cacheRetention: CacheRetentionValue;
+}
+
+export interface SessionAutomationSettings {
+  autoName: { enabled: boolean; prompt: string };
+  autoGroup: { enabled: boolean };
+  utilityModel: { provider: string; id: string } | null;
+}
+
+export interface SessionAutomationResponse {
+  settings: SessionAutomationSettings;
+  defaultPrompt: string;
 }
 
 export interface ApprovalSettingsView {
