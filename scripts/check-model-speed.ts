@@ -32,7 +32,8 @@ function assistant(timestamp: number, output = 0, content: AssistantMessage["con
   assert.equal(view.live, false);
   const totalTokens = MODEL_SPEED_WINDOW * 10;
   assert.equal(Math.round(view.tokensPerSecond!), Math.round(totalTokens / MODEL_SPEED_WINDOW), "the rate divides summed tokens by summed generation time");
-  assert.equal(view.totalMs, 7 * 1000, "every request adds its own duration to the model call total");
+  assert.equal(view.inputMs, 7 * 10 + 6 * 10 + 5 * 10 + 4 * 10 + 3 * 10 + 2 * 10 + 1 * 10, "every request adds its first-token wait to the input time");
+  assert.equal(view.outputMs, 7 * 1000 - 280, "every request adds the rest of its duration to the output time");
 }
 
 // Streaming requests: latency appears with the first fragment and the rate uses estimated tokens.
@@ -45,7 +46,8 @@ function assistant(timestamp: number, output = 0, content: AssistantMessage["con
   assert.equal(view.live, true, "the streaming request is measured");
   assert.equal(view.ttftMs, 300, "the first fragment ends the first-token wait");
   assert.equal(Math.round(view.tokensPerSecond!), Math.round(2 / 0.5), "the live rate uses estimated output tokens");
-  assert.equal(view.totalMs, 800, "the running request counts its elapsed time");
+  assert.equal(view.inputMs, 300, "the running request counts the wait for its first token");
+  assert.equal(view.outputMs, 500, "the running request counts the time after its first token");
 }
 
 // A request that never produced output still spent model time but adds no rate sample.
@@ -57,7 +59,8 @@ function assistant(timestamp: number, output = 0, content: AssistantMessage["con
   assert.equal(view.requests, 0, "a request without output does not enter the rate window");
   assert.equal(view.ttftMs, undefined);
   assert.equal(view.tokensPerSecond, undefined);
-  assert.equal(view.totalMs, 400, "a failed request still counts as model time");
+  assert.equal(view.inputMs, 400, "a failed request still counts as input time");
+  assert.equal(view.outputMs, 0, "a request without output adds no output time");
 }
 
 // SDK durations win over wall clock measurements when the finished message carries one.
@@ -66,7 +69,8 @@ function assistant(timestamp: number, output = 0, content: AssistantMessage["con
   tracker.start(assistant(20_000));
   tracker.update(assistant(20_000, 0, [{ type: "text", text: "x" }]), true, 20_100);
   tracker.finish(assistant(20_000, 5, [{ type: "text", text: "x" }], 250), 21_500);
-  assert.equal(tracker.view(21_500).totalMs, 250, "the message duration measures the model request");
+  assert.equal(tracker.view(21_500).inputMs, 100, "the first-token wait is the input phase");
+  assert.equal(tracker.view(21_500).outputMs, 150, "the rest of the message duration is the output phase");
 }
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-model-speed-"));
@@ -139,14 +143,16 @@ try {
   assert.equal(live.modelSpeed.live, true, "the live update marks the streaming measurement");
   assert.equal(live.modelSpeed.ttftMs >= 100, true, `the live update waits for the first fragment (${live.modelSpeed.ttftMs} ms)`);
   assert.equal(live.modelSpeed.tokensPerSecond > 0, true, "the live update reports a rate");
-  assert.equal(live.modelSpeed.totalMs > 0, true, "the live update reports the model call time so far");
+  assert.equal(live.modelSpeed.inputMs >= 100, true, "the live update reports the first-token wait so far");
+  assert.equal(live.modelSpeed.outputMs >= 0, true, "the live update keeps the phases apart");
 
   const snapshots = messages.filter((item) => item.type === "snapshot").map((item) => item.session as AgentSnapshot);
   const final = snapshots.at(-1)!.modelSpeed!;
   assert.equal(final.live, false, "the finished snapshot stops the live measurement");
   assert.equal(final.requests, 1, "the finished request enters the window");
   assert.equal(final.ttftMs! >= 100, true, `the first-token wait includes the fixture delay (${final.ttftMs} ms)`);
-  assert.equal(final.totalMs >= 100, true, "the finished request adds its model call time");
+  assert.equal(final.inputMs >= 100, true, "the finished request adds its first-token wait to the input time");
+  assert.equal(final.outputMs > 0, true, "the finished request adds its generation time to the output time");
   assert.equal(final.tokensPerSecond! > 0, true, "the finished rate stays positive");
 
   console.log("model speed checks passed");

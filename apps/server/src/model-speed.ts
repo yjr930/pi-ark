@@ -21,8 +21,10 @@ export interface ModelSpeed {
   requests: number;
   /** The newest request is still streaming, so `tokensPerSecond` uses estimated tokens. */
   live: boolean;
-  /** Milliseconds spent in model requests in this Server process, excluding tool execution, waiting and idle time. */
-  totalMs: number;
+  /** Milliseconds spent in model requests before the first output token, excluding tool execution, waiting and idle time. */
+  inputMs: number;
+  /** Milliseconds spent in model requests from the first output token to the end of the request. */
+  outputMs: number;
 }
 
 interface Sample {
@@ -49,7 +51,8 @@ function median(values: number[]): number {
 export class ModelSpeedTracker {
   private readonly samples: Sample[] = [];
   private current?: CurrentRequest;
-  private totalMs = 0;
+  private inputMs = 0;
+  private outputMs = 0;
 
   /** Starts a measurement when an assistant request begins. */
   start(message: AssistantMessage): void {
@@ -74,9 +77,14 @@ export class ModelSpeedTracker {
     const current = this.current;
     this.current = undefined;
     if (!current) return;
-    const durationMs = typeof message.durationMs === "number" && Number.isFinite(message.durationMs) ? message.durationMs : at - current.timestamp;
-    this.totalMs += Math.max(0, durationMs);
-    if (current.firstTokenAt === undefined) return;
+    const durationMs = Math.max(0, typeof message.durationMs === "number" && Number.isFinite(message.durationMs) ? message.durationMs : at - current.timestamp);
+    if (current.firstTokenAt === undefined) {
+      this.inputMs += durationMs;
+      return;
+    }
+    const inputMs = Math.min(Math.max(0, current.firstTokenAt - current.timestamp), durationMs);
+    this.inputMs += inputMs;
+    this.outputMs += durationMs - inputMs;
     const outputTokens = message.usage?.output ?? 0;
     if (outputTokens <= 0) return;
     this.samples.push({
@@ -104,7 +112,8 @@ export class ModelSpeedTracker {
       ...(outputTokens > 0 && generationMs > 0 ? { tokensPerSecond: outputTokens / (generationMs / 1000) } : {}),
       requests: this.samples.length,
       live: Boolean(streaming),
-      totalMs: this.totalMs + (current ? Math.max(0, now - current.timestamp) : 0),
+      inputMs: this.inputMs + (current ? (current.firstTokenAt === undefined ? Math.max(0, now - current.timestamp) : Math.max(0, current.firstTokenAt - current.timestamp)) : 0),
+      outputMs: this.outputMs + (current && current.firstTokenAt !== undefined ? Math.max(0, now - current.firstTokenAt) : 0),
     };
   }
 }

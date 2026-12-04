@@ -203,8 +203,10 @@ export interface ModelSpeed {
   requests: number;
   /** The newest request is still streaming, so its token count is estimated. */
   live: boolean;
-  /** Milliseconds spent in model requests in this Server process, excluding tool execution, waiting and idle time. */
-  totalMs: number;
+  /** Milliseconds spent in model requests before the first output token, excluding tool execution, waiting and idle time. */
+  inputMs: number;
+  /** Milliseconds spent in model requests from the first output token to the end of the request. */
+  outputMs: number;
 }
 
 export interface AgentSnapshot {
