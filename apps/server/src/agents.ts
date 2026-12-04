@@ -285,8 +285,8 @@ export class AgentService {
   async updateSession(workspace: WorkspaceDefinition, sessionId: string, patch: { name?: string; pinned?: boolean; archived?: boolean; groups?: string[] }) {
     const cached = this.handles.get(this.key(workspace, sessionId));
     const sessionDir = await ensureWorkspaceState(workspace);
-    const info = (await SessionManager.list(workspace.path, sessionDir)).find((session) => session.id === sessionId);
-    if (!cached && !info) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });
+    const path = SessionManager.findById(workspace.path, sessionId, sessionDir);
+    if (!cached && !path) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });
     let handle = cached;
     if (patch.name !== undefined) {
       const name = patch.name.trim();
@@ -303,7 +303,7 @@ export class AgentService {
     const metadataPatch = { ...Object.fromEntries(Object.entries(patch).filter(([key]) => key !== "name")) as { pinned?: boolean; archived?: boolean; groups?: string[] }, ...(patch.name !== undefined ? { nameSource: "user" as const } : {}) };
     const current = (await getSessionMetadata(workspace))[sessionId] || { pinned: false, archived: false, groups: [], updatedAt: new Date(0).toISOString() };
     const metadata = Object.keys(metadataPatch).length ? await setSessionMetadata(workspace, sessionId, metadataPatch) : current;
-    return { name: handle?.session.sessionName || info?.name, ...metadata };
+    return { name: handle?.session.sessionName || (path ? SessionManager.open(path, sessionDir).getSessionName() : undefined), ...metadata };
   }
 
   /** Runs the naming request for one Session on user request, ignoring the switch and the rename lock. */
@@ -532,10 +532,10 @@ export class AgentService {
     await Promise.all([this.subagents.stop(workspace, sessionId), running && !running.session.isIdle ? running.session.abort() : Promise.resolve()]);
     await this.opening.get(this.key(workspace, sessionId));
     const sessionDir = await ensureWorkspaceState(workspace);
-    const info = (await SessionManager.list(workspace.path, sessionDir)).find((session) => session.id === sessionId);
+    const path = SessionManager.findById(workspace.path, sessionId, sessionDir);
     const key = this.key(workspace, sessionId);
     const handle = this.handles.get(key);
-    if (!info && !handle && !this.subagents.store.findTask(workspace, sessionId)) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });
+    if (!path && !handle && !this.subagents.store.findTask(workspace, sessionId)) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });
     if (handle) {
       handle.closing = true;
       await handle.resourceReload?.catch(() => undefined);
@@ -551,7 +551,7 @@ export class AgentService {
       for (const client of handle.clients.keys()) client.close(1000, "Session deleted");
       this.handles.delete(key);
     }
-    if (info) await unlink(info.path);
+    if (path) await unlink(path);
     await rm(join(workspace.path, ".pi-ark", "attachments", sessionId), { recursive: true, force: true });
     await removeSessionMetadata(workspace, sessionId);
     cacheRetention.setOverride(sessionId, undefined);
@@ -976,8 +976,8 @@ export class AgentService {
   private getOrOpen(workspace: WorkspaceDefinition, sessionId: string): Promise<AgentHandle> {
     return this.openOnce(workspace, sessionId, async () => {
       const sessionDir = await ensureWorkspaceState(workspace);
-      const info = (await SessionManager.list(workspace.path, sessionDir)).find((session) => session.id === sessionId);
-      if (info) return this.instantiateSession(workspace, SessionManager.open(info.path, sessionDir));
+      const path = SessionManager.findById(workspace.path, sessionId, sessionDir);
+      if (path) return this.instantiateSession(workspace, SessionManager.open(path, sessionDir));
       await this.subagents.store.load(workspace);
       const source = this.subagents.store.findTask(workspace, sessionId);
       if (!source || source.task.deleted) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });

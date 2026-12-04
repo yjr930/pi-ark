@@ -423,7 +423,9 @@ export default function App() {
     const revision = selectionRevision.current;
     const origin = window.location.href;
     const current = () => request === internalLinkRequest.current && revision === selectionRevision.current && origin === window.location.href && workspaceId === currentWorkspaceId.current;
-    const result = await api.sessions(target.workspaceId).catch((reason) => { if (current()) throw reason; });
+    const cached = getCachedSessionList(target.workspaceId);
+    const known = cached?.some((item) => item.id === target.sessionId) ? cached : undefined;
+    const result = known ? { sessions: known } : await api.sessions(target.workspaceId).catch((reason) => { if (current()) throw reason; });
     if (!result || !current()) return;
     cacheSessionList(target.workspaceId, result.sessions);
     if (!result.sessions.some((item) => item.id === target.sessionId)) throw new Error("The linked session does not exist");
