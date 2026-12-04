@@ -194,6 +194,19 @@ export interface QueueState {
   confirmedOperationId?: string;
 }
 
+export interface ModelSpeed {
+  /** Median milliseconds from request start to the first output token. */
+  ttftMs?: number;
+  /** Output tokens per second across the measured model requests. */
+  tokensPerSecond?: number;
+  /** Completed model requests currently in the measurement window. */
+  requests: number;
+  /** The newest request is still streaming, so its token count is estimated. */
+  live: boolean;
+  /** Milliseconds spent in model requests in this Server process, excluding tool execution, waiting and idle time. */
+  totalMs: number;
+}
+
 export interface AgentSnapshot {
   id: string;
   name?: string;
@@ -224,6 +237,8 @@ export interface AgentSnapshot {
   waitingForApproval?: boolean;
   rollbackEntryId?: string;
   rollback?: { id: string; targetId: string; restoreEntryId: string; draft: string };
+  /** Response speed of this Session's recent model requests. */
+  modelSpeed?: ModelSpeed;
   stats: {
     userMessages: number;
     assistantMessages: number;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createAgentSession, SessionManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@earendil-works/pi-ai";
 import type { WebSocket } from "ws";
 import type { WorkspaceDefinition } from "./config.js";
 import { ensureWorkspaceState, loadGlobalPreferences, piArkAgentDir } from "./config.js";
@@ -16,6 +16,7 @@ import type { SessionActivity, SessionActivityKind, SessionActivityStatus } from
 import { SessionReader } from "./session-reader.js";
 import type { WorkspaceService } from "./workspaces.js";
 import { COMPACTION_TIMING_TYPE, type CompactionTiming } from "./compaction-stats.js";
+import { ModelSpeedTracker } from "./model-speed.js";
 import { createSubagentTool, SUBAGENT } from "./agent-tools/subagent.js";
 import { createWebfetchTool, WEBFETCH } from "./agent-tools/webfetch.js";
 import { createQuestionTools } from "./agent-tools/question.js";
@@ -83,6 +84,8 @@ interface AgentHandle {
   pendingError?: string;
   errorMessage?: string;
   compactionStartedAt?: number;
+  modelSpeed: ModelSpeedTracker;
+  modelSpeedBroadcastAt?: number;
   streamingMessage?: Extract<AgentSessionEvent, { type: "message_update" }>["message"];
   activity?: SessionActivity;
   steeringDeliveries: Array<{ text: string; at: number }>;
@@ -124,6 +127,29 @@ function compactMessageUpdate(event: Extract<AgentSessionEvent, { type: "message
   }
 }
 
+/** Whether a streaming update carried the first output fragment, ending the first-token wait. */
+function assistantOutputStarted(update: AssistantMessageEvent): boolean {
+  switch (update.type) {
+    case "text_delta":
+    case "thinking_delta":
+    case "toolcall_delta":
+      return Boolean(update.delta);
+    case "text_end":
+    case "thinking_end":
+      return Boolean(update.content);
+    case "thinking_start": {
+      const block = update.partial.content[update.contentIndex];
+      return block?.type === "thinking" && Boolean(block.thinking);
+    }
+    case "toolcall_start": {
+      const block = update.partial.content[update.contentIndex];
+      return block?.type === "toolCall" && Object.keys(block.arguments || {}).length > 0;
+    }
+    default:
+      return false;
+  }
+}
+
 function isCompletedAssistantOutput(message: { role: string; content?: unknown; stopReason?: string }): boolean {
   if (message.role !== "assistant" || message.stopReason === "pending") return false;
   if (typeof message.content === "string") return Boolean(message.content.trim());
@@ -155,6 +181,8 @@ function isRollbackMarkerData(data: unknown): data is RollbackMarkerData {
 }
 
 const DISPLAY_PAGE_SIZE = 100;
+/** Minimum spacing between live model speed updates sent while a response streams. */
+const MODEL_SPEED_BROADCAST_MS = 250;
 
 function isDisplayPageBoundary(message: ReturnType<typeof buildSessionDisplayMessages>[number]): boolean {
   return message.role === "user" || message.role === "compactionSummary" || message.role === "branchSummary";
@@ -1070,6 +1098,7 @@ export class AgentService {
       queueVersion: 0,
       queueRevision: 0,
       activeOperations: 0,
+      modelSpeed: new ModelSpeedTracker(),
       runtimeState: "ready",
       runtimeId: randomUUID(),
       statusRevision: 0,
@@ -1107,6 +1136,7 @@ export class AgentService {
       else if (event.errorMessage) this.finishActivity(handle, "compact", "error", event.errorMessage);
       else this.finishActivity(handle, "compact", "error", "Compaction failed");
     }
+    this.trackModelSpeed(handle, event);
     if (event.type === "message_end" && event.message.role === "user") this.markDeliveredSteering(handle, event.message);
     if (event.type === "agent_start") {
       handle.pendingError = undefined;
@@ -1142,6 +1172,26 @@ export class AgentService {
     handle.runtimeState = state;
     handle.errorMessage = errorMessage;
     handle.statusRevision += 1;
+  }
+
+  /** Keeps the Session's model speed window and pushes throttled values while a response streams. */
+  private trackModelSpeed(handle: AgentHandle, event: AgentSessionEvent): void {
+    if (event.type === "message_start") {
+      if (event.message.role === "assistant") handle.modelSpeed.start(event.message as AssistantMessage);
+      return;
+    }
+    if (event.type === "message_update") {
+      const outputStarted = assistantOutputStarted(event.assistantMessageEvent);
+      handle.modelSpeed.update(event.message as AssistantMessage, outputStarted);
+      if (!outputStarted) return;
+      const now = Date.now();
+      if (now - (handle.modelSpeedBroadcastAt ?? 0) < MODEL_SPEED_BROADCAST_MS) return;
+      handle.modelSpeedBroadcastAt = now;
+      const modelSpeed = handle.modelSpeed.view(now);
+      for (const [client, state] of handle.clients) if (!state.leafEntryId && !state.snapshotsOnly) send(client, { type: "model-speed", modelSpeed });
+      return;
+    }
+    if (event.type === "message_end" && event.message.role === "assistant") handle.modelSpeed.finish(event.message);
   }
 
   private scheduleSnapshot(handle: AgentHandle, full = false): void {
@@ -1318,6 +1368,7 @@ export class AgentService {
         queueRevision: handle.queueRevision,
         rollbackEntryId: client.leafEntryId || this.subagents.store.state(handle.workspace, handle.session.sessionId).managed ? undefined : this.rollbackEntryId(handle),
         rollback: client.leafEntryId ? undefined : this.rollbackState(handle),
+        modelSpeed: client.leafEntryId ? undefined : handle.modelSpeed.view(),
         stats: handle.session.getSessionStats(),
       },
     };

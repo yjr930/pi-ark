@@ -75,6 +75,7 @@ docs/               产品、架构、使用和集成文档
 | Workspace and Files | `apps/server/src/workspaces.ts` | Workspace registry、目录建议、安全路径、文本与图片预览和文件下载 |
 | Agent runtime | `apps/server/src/agents.ts` | pi Session 生命周期（含资源刷新）、snapshot、snapshot-only client、queue、fork、rollback、attachments、自带工具注册、问题挂起、steering 标记与广播 |
 | Session activity | `apps/server/src/session-activity.ts` | reload 与 compact 的进行中、完成和失败状态，供 snapshot 和 conversation 反馈 |
+| Model speed | `apps/server/src/model-speed.ts` | 每个模型请求的首字延迟、生成时长与输出 token，供 Session information 的速率行和模型调用总耗时使用 |
 | Agent resources | `apps/server/src/resource-loader.ts` | skill 来源表、`skillsOverride`、工作区信任、资源安装提示、MCP、codemode、Provider 插件 extension 和 Session resource loader |
 | Skills | `apps/server/src/skills.ts` | skill 来源扫描、同名冲突、停用过滤、选择保存和空闲 Session 重载 |
 | MCP | `apps/server/src/mcp.ts` | `mcp.json` 初始化、server 列表（含工作区 `.pi/mcp.json`）、启用状态、浏览器运行时状态与安装 |
@@ -396,6 +397,7 @@ Snapshot 包含以下状态：
 - `activity`：当前或最近的 reload、compact 操作状态。
 - `questions`、`backgroundQuestions` 与 `waitingForAnswer`。
 - Rollback 和 restore 状态。
+- `modelSpeed`：最近模型请求的速率窗口与模型调用总耗时。
 - Session statistics。
 
 首次打开且浏览器没有缓存时，Web 将首个 snapshot 作为加载完成依据。Socket open 只表示连接成功。App 在加载 Workspace 前初始化 Session cache，因此 Chat 首次渲染可以同步取得缓存内容。切回最近查看的 Session 时，Web 先显示最多 50 个 Session 的 IndexedDB LRU snapshot，再连接 Server，并以权威 snapshot 更新 cache。每个 Workspace 的 Session 列表也保存在同一 cache 中：刷新页面或切换 Workspace 后先用缓存列表渲染并选择 Session，Server 返回最新列表后替换。
@@ -410,7 +412,7 @@ App 同时按 Workspace 记录一个尚未发送 message 的新 Session。再次
 
 ### Streaming events
 
-AgentSession subscription 将 pi events 通过 `agent-event` 转发给所有 clients。Web 使用 message start/update/end 更新流式内容，并从 agent start 到 agent settled 保持 active run 状态。pi 的 `message_update` 携带截至当前的完整 partial message，Server 对 `stream=2` 连接将它压缩为 `message_update` event 的 `kind`、`contentIndex`、`delta` 或完成后的 `content`/`toolCall`，只转发新增的 text/thinking 片段与完成的 tool call；tool argument 的 delta 不转发，由 Web 按 `contentIndex` 拼接到当前 assistant message。未带 `stream=2` 的连接继续接收完整的 `message_update` event。assistant message 的 `stopReason` 为 `error` 时，Web 渲染 Session 中保存的 `errorMessage`；折叠 run 的 warning 使用同一字段显示中断原因。`auto_retry_start` 与 `auto_retry_end` 更新 conversation 中的重试提示和 header status，这些提示不写入 Session。pi 在 public `message_end` listener 返回后将 completed message 写入 SessionManager，因此 Server 在下一次 task 中调度 message end、agent settled、session info changed 和 compaction end 后的权威 snapshot。该时序使 snapshot 包含刚完成持久化的 message。Server 为每个 client 保留 display window 起点与已投递的 message 数量，并只发送上次投递之后新增的 projection slice；Agent runtime 继续使用 pi 的 compaction-aware Session projection 生成后续模型上下文。
+AgentSession subscription 将 pi events 通过 `agent-event` 转发给所有 clients。Server 为每个 assistant 请求记录请求开始时间（assistant message 的 `timestamp`）、首个输出片段到达时间和最后一次输出时间；`message_end` 到达后使用 provider 报告的 output token 与 assistant message 的 `durationMs` 结算该请求，`durationMs` 只覆盖模型请求本身，因此累计的模型调用总耗时不含工具执行、等待和空闲阶段。速率窗口保留最近 5 次完成的请求，首字延迟取中位数，输出速率取窗口内输出 token 总数除以生成时长总和；流式期间的 `tokensPerSecond` 用 `estimateTokens()` 估算部分输出。Server 在流式期间以最多每 250 ms 一次的 `model-speed` 消息发送窗口值，请求结束后的权威 snapshot 携带最终值。Web 使用 message start/update/end 更新流式内容，并从 agent start 到 agent settled 保持 active run 状态。pi 的 `message_update` 携带截至当前的完整 partial message，Server 对 `stream=2` 连接将它压缩为 `message_update` event 的 `kind`、`contentIndex`、`delta` 或完成后的 `content`/`toolCall`，只转发新增的 text/thinking 片段与完成的 tool call；tool argument 的 delta 不转发，由 Web 按 `contentIndex` 拼接到当前 assistant message。未带 `stream=2` 的连接继续接收完整的 `message_update` event。assistant message 的 `stopReason` 为 `error` 时，Web 渲染 Session 中保存的 `errorMessage`；折叠 run 的 warning 使用同一字段显示中断原因。`auto_retry_start` 与 `auto_retry_end` 更新 conversation 中的重试提示和 header status，这些提示不写入 Session。pi 在 public `message_end` listener 返回后将 completed message 写入 SessionManager，因此 Server 在下一次 task 中调度 message end、agent settled、session info changed 和 compaction end 后的权威 snapshot。该时序使 snapshot 包含刚完成持久化的 message。Server 为每个 client 保留 display window 起点与已投递的 message 数量，并只发送上次投递之后新增的 projection slice；Agent runtime 继续使用 pi 的 compaction-aware Session projection 生成后续模型上下文。
 
 ### Sidebar Session status
 
