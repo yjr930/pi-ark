@@ -1,6 +1,6 @@
 # Pi-Ark Session 自动命名与自动分组设计
 
-> 状态：设计。本文描述方案，当前实现尚未包含这些行为。
+> 状态：已实现。本文描述当前的自动命名与自动分组行为。
 
 ## 目标
 
@@ -29,7 +29,7 @@ Pi-Ark 为新建的普通 Session 提供两项自动能力：Agent 完成前几�
 | 标题 | `AgentSession.setSessionName` 追加 session info 并广播 `session_info_changed` | 检查点任务调用同一个方法写入标题 |
 | 分组 | `sessions-meta.json` 的 `groups` 字段与 Workspace 的分组清单 | 检查点任务把一个已有分组标识写入 `groups` |
 | turn 结束 | pi 的 `agent_settled` 事件 | `AgentService` 在该事件中登记检查点任务 |
-| 模型请求 | `ModelRuntime.completeSimple` | 检查点任务发起一次普通文本请求 |
+| 模型请求 | `ModelRuntime.completeSimple` | 检查点任务携带 Session 上下文与一条临时指令发起请求 |
 | 设置 | `config.json` 的 `preferences` | 新增 `sessionAutomation` 字段 |
 
 ## 检查点
@@ -122,8 +122,9 @@ Composer 提供内置命令 `/autoname`。提交后 Web 调用 `POST /api/worksp
 
 ### 请求参数
 
-检查点任务调用 `ModelRuntime.completeSimple`，传入单个 user message，不携带会话的工具、system prompt 与上下文。
+检查点任务把该 Session 当前会发送给模型的上下文交给 `ModelRuntime.completeSimple`，并在末尾追加一条只属于本次请求的 user message。上下文包含 Session 的 system prompt 与 `buildSessionContext()` 得到的消息，消息经 `convertToLlm()` 转换后发送。
 
+- 追加的 user message 不写入 Session JSONL，因此不出现在 conversation 中，也不进入后续 turn 的上下文。
 - `maxTokens` 为 128。
 - 请求不设置 `reasoning`，因此不启用 thinking。
 - 请求使用 `AbortSignal.timeout(20_000)` 设置超时。
@@ -131,39 +132,31 @@ Composer 提供内置命令 `/autoname`。提交后 Web 调用 `POST /api/worksp
 
 ### 命名请求的输入
 
-命名 prompt 来自 Settings 中的模板，模板中的 `{{conversation}}` 替换为对话摘要。
+命名请求等价于在会话里追加一句“给这个会话命名”。追加的 user message 来自 Settings 中的 Naming prompt，用户可以修改这段指令。
 
-对话摘要包含当前分支前三条 user message 和最近一条 assistant 文本。user message 每条截断到 400 个字符，assistant 文本截断到 800 个字符，摘要总长上限 3000 个字符。user message 中 `Attached files:` 起的段落不发送。
-
-默认模板：
+默认指令：
 
 ```
-Write a title for the conversation below.
-Use the language the user writes in.
-Describe the concrete task or subject, 2 to 6 words.
-Return only the title on one line, with no quotes and no trailing punctuation.
-
-Conversation:
-{{conversation}}
+Name this session with a concise title in the same language as the conversation.
+Reply with the title only on one line, 2 to 6 words, without quotes and without trailing punctuation.
 ```
+
+模型看到的是完整上下文加上这段指令，回答按标题解析。
 
 ### 分组请求的输入
 
-分组 prompt 由 Pi-Ark 固定提供，不随设置变化。
+分组请求同样在会话上下文之后追加一条 user message，内容由 Pi-Ark 固定生成，包含 Workspace 的分组清单。
 
 ```
-Choose at most one existing group for the session below.
-Answer with the exact name of one group from the list, or answer NONE when no group fits the session subject.
-Return the name only, with no quotes and no explanation.
+Choose one existing group for this session, or answer NONE when no group fits.
 
 Groups:
-{{groups}}
+- 分组名称 (examples: 标题一; 标题二)
 
-Session:
-{{conversation}}
+Reply with the group name only, or NONE.
 ```
 
-`{{groups}}` 的每一行是一个分组，格式为 `- 分组名称 (examples: 标题一; 标题二)`。`{{conversation}}` 使用与命名相同的摘要规则。
+分组清单的每一行是一个分组；有示例标题时写在括号里，没有示例时只写名称。
 
 ## 设置
 
@@ -175,7 +168,7 @@ Session:
 {
   "preferences": {
     "sessionAutomation": {
-      "autoName": { "enabled": true, "prompt": "Write a title for the conversation below. ..." },
+      "autoName": { "enabled": true, "prompt": "Name this session with a concise title ..." },
       "autoGroup": { "enabled": false },
       "utilityModel": null
     }
@@ -183,14 +176,14 @@ Session:
 }
 ```
 
-默认值是自动命名开启、自动分组关闭、辅助模型跟随 Session 当前模型，命名模板使用上文的默认模板。
+默认值是自动命名开启、自动分组关闭、辅助模型跟随 Session 当前模型，命名指令使用上文的默认指令。
 
 ### 接口
 
 - `GET /api/settings/session-automation` 返回 `{ settings, defaultPrompt }`。
 - `PUT /api/settings/session-automation` 校验并保存整个 `sessionAutomation` 对象，返回与 GET 相同的结构。
 - `GET /api/settings/preferences` 返回的 `preferences` 同时包含 `sessionAutomation`，与其他偏好字段一致。
-- 校验规则：两个 `enabled` 是布尔值；`prompt` 是 1 到 4000 个字符并包含 `{{conversation}}`；`utilityModel` 为空或已启用模型清单中的 `{ provider, id }`。
+- 校验规则：两个 `enabled` 是布尔值；`prompt` 是 1 到 4000 个字符；`utilityModel` 为空或已启用模型清单中的 `{ provider, id }`。
 
 保存后的设置对下一个检查点生效，已经发出的请求使用启动时的设置。
 
@@ -200,10 +193,10 @@ Settings 的 Agent behavior 类别新增 Session automation 区块，位于 Syst
 
 - 辅助模型选择器：第一项是 Same as the Session，其余是已启用的模型。选项文字与 Model presets 的模型选择一致，显示模型名称、Provider 名称与模型标识。
 - Automatic session titles 开关，说明文字为第 1、2、3 个 turn 结束后生成标题，用户手动改名后停止。
-- Naming prompt 编辑区：多行文本框、占位符说明，以及 Save、Cancel 与 Reset to default 按钮。
+- Naming prompt 编辑区：多行文本框、指令说明，以及 Save、Cancel 与 Reset to default 按钮。
 - Automatic session grouping 开关，说明文字为只把未分组的 Session 分到一个已有分组，没有合适的组时保持未分组。
 
-开关切换后立即保存，保存结果通过原有 notice 提示。命名 prompt 的 Save 在内容为空、缺少 `{{conversation}}` 或与已保存内容一致时不可操作。Reset to default 把文本框恢复为 `defaultPrompt`，仍需 Save 提交。保存失败时区块内显示错误信息。
+开关切换后立即保存，保存结果通过原有 notice 提示。命名 prompt 的 Save 在内容为空、超过 4000 个字符或与已保存内容一致时不可操作。Reset to default 把文本框恢复为 `defaultPrompt`，仍需 Save 提交。保存失败时区块内显示错误信息。
 
 ## 失败、并发与生命周期
 
@@ -227,9 +220,9 @@ Settings 的 Agent behavior 类别新增 Session automation 区块，位于 Syst
 |---|---|
 | `apps/server/src/session-metadata.ts` | `SessionMetadata` 增加 `nameSource`、`autoNameTurns`、`autoGroupTurns`，同步 normalize 与 patch 类型 |
 | `apps/server/src/config.ts` | `GlobalPreferences` 增加 `sessionAutomation`，增加 `normalizeSessionAutomationSettings` 与 `saveSessionAutomationSettings` |
-| `apps/server/src/session-automation-settings.ts` | 新增模块：设置类型、默认命名模板、归一化与保存校验 |
-| `apps/server/src/session-automation.ts` | 新增模块：对话摘要、标题与分组解析、模型请求、任务队列、结果应用 |
-| `apps/server/src/agents.ts` | `agent_settled` 登记检查点；`updateSession` 写入名称来源；`create` 写入 `nameSource: "auto"`；`fork` 写入 `nameSource: "user"`；提供写入标题、写入分组与会话标题清单的入口 |
+| `apps/server/src/session-automation-settings.ts` | 新增模块：设置类型、默认命名指令、归一化与保存校验 |
+| `apps/server/src/session-automation.ts` | 新增模块：上下文与指令拼装、标题与分组解析、模型请求、任务队列、结果应用 |
+| `apps/server/src/agents.ts` | `agent_settled` 登记检查点；`updateSession` 写入名称来源；`fork` 写入 `nameSource: "user"`；用 `convertToLlm` 提供 Session 上下文；提供写入标题、写入分组与会话标题清单的入口 |
 | `apps/server/src/index.ts` | 新增 `GET` 与 `PUT /api/settings/session-automation` |
 | `apps/web/src/types.ts` | `GlobalSettings` 增加 `sessionAutomation` 与辅助模型类型 |
 | `apps/web/src/api.ts` | 新增读取与保存 `sessionAutomation` 的请求方法，以及 `/autoname` 的请求方法 |
@@ -255,7 +248,7 @@ Settings 的 Agent behavior 类别新增 Session automation 区块，位于 Syst
 8. 检查点编号大于 3 时不发起任何请求。
 9. 请求进行中关闭开关时丢弃返回结果。
 10. Subagent Session 不参与自动命名与自动分组。
-11. 命名模板缺少 `{{conversation}}` 时保存请求被拒绝。
+11. 请求把 Session 上下文原样发送，并在末尾追加一条不写入 Session 的 user 指令。
 12. 辅助模型不在模型清单中时回退到 Session 当前模型。
 13. Rollback 后 `autoNameTurns` 中大于当前编号的项被删除。
 

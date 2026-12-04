@@ -669,9 +669,9 @@ Session automation 控制自动标题与自动分组：
 - Utility model：命名与分组请求使用的模型。Same as the Session 沿用当前 Session 的模型。
 - Automatic session titles：开启后，普通 Session 在第 1、第 2、第 3 个 turn 结束时生成标题。手动改过标题的 Session 不再自动改名。
 - Automatic session grouping：开启后，未分组的普通 Session 在同样的检查点尝试归入已有的 group。
-- Naming prompt：发送给模型的命名提示词。用 `{{conversation}}` 标记对话内容的位置。
+- Naming prompt：在会话上下文之后追加的命名指令。该指令不写入会话，也不进入后续请求。
 
-Utility model 与两个开关在更改后立即保存。编辑 Naming prompt 后点击 Save naming prompt，Cancel 恢复已保存内容，Reset to default 恢复内置模板。保存后的设置从下一个 turn 开始生效。
+Utility model 与两个开关在更改后立即保存。编辑 Naming prompt 后点击 Save naming prompt，Cancel 恢复已保存内容，Reset to default 恢复内置指令。保存后的设置从下一个 turn 开始生效。
 
 ### Agent behavior → Agent defaults
 

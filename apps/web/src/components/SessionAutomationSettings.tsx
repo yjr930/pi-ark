@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ModelPreferences, SessionAutomationSettings as AutomationSettings } from "../types";
 import { Select } from "./Select";
 
-const PROMPT_PLACEHOLDER = "{{conversation}}";
+const MAX_PROMPT_LENGTH = 4000;
 
 function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
   return <button type="button" role="switch" aria-label={label} aria-checked={checked} className={`settings-toggle ${checked ? "enabled" : ""}`} onClick={() => onChange(!checked)}><span /></button>;
@@ -46,7 +46,7 @@ export function SessionAutomationSettings({ settings, models, disabled, onSaved 
     ...models.filter((model) => model.enabled).map((model) => ({ value: referenceValue({ provider: model.provider, id: model.id }), label: model.name || model.id, description: `${model.providerName} · ${model.id}`, status: model.reasoning ? "reasoning" : undefined })),
   ];
   const promptChanged = promptDraft !== settings.autoName.prompt;
-  const promptValid = promptDraft.trim().length > 0 && promptDraft.includes(PROMPT_PLACEHOLDER);
+  const promptValid = promptDraft.trim().length > 0 && promptDraft.length <= MAX_PROMPT_LENGTH;
 
   async function save(next: AutomationSettings, message: string): Promise<void> {
     setSaving(true); setError("");
@@ -69,13 +69,13 @@ export function SessionAutomationSettings({ settings, models, disabled, onSaved 
       <div className="settings-row"><div><strong>Automatic session titles</strong><span>Generate a title after the first, second, and third turn. Sessions you rename keep your title.</span></div><Toggle checked={draft.autoName.enabled} label="Automatic session titles" onChange={(enabled) => void save({ ...draft, autoName: { ...draft.autoName, enabled } }, enabled ? "Automatic session titles enabled." : "Automatic session titles disabled.")} /></div>
       <div className="settings-row"><div><strong>Automatic session grouping</strong><span>Move an ungrouped Session into one existing group when the model finds a fitting group.</span></div><Toggle checked={draft.autoGroup.enabled} label="Automatic session grouping" onChange={(enabled) => void save({ ...draft, autoGroup: { enabled } }, enabled ? "Automatic session grouping enabled." : "Automatic session grouping disabled.")} /></div>
     </div>
-    <label className="settings-field settings-prompt-field"><span>Naming prompt</span><textarea className="settings-textarea" rows={6} value={promptDraft} disabled={busy} onChange={(event) => setPromptDraft(event.target.value)} /><small>Write the instruction for the title and keep {PROMPT_PLACEHOLDER} where the conversation is inserted.</small></label>
+    <label className="settings-field settings-prompt-field"><span>Naming prompt</span><textarea className="settings-textarea" rows={6} value={promptDraft} disabled={busy} onChange={(event) => setPromptDraft(event.target.value)} /><small>The instruction is sent as an extra user message after the conversation. The Session does not store it, and later requests do not include it.</small></label>
     <div className="system-prompt-editor-actions">
       <button type="button" className="secondary-button" disabled={busy || !defaultPrompt || promptDraft === defaultPrompt} onClick={() => setPromptDraft(defaultPrompt)}><RotateCcw size={14} />Reset to default</button>
       <button type="button" className="secondary-button" disabled={busy || !promptChanged} onClick={() => setPromptDraft(settings.autoName.prompt)}>Cancel</button>
       <button type="button" className="primary-button" disabled={busy || !promptChanged || !promptValid} onClick={() => void save({ ...draft, autoName: { ...draft.autoName, prompt: promptDraft } }, "Naming prompt saved.")}>{saving ? <LoaderCircle size={14} /> : <Save size={14} />}Save naming prompt</button>
     </div>
-    {!promptValid && promptDraft.trim().length > 0 && <div className="dialog-error">The naming prompt must contain {PROMPT_PLACEHOLDER}.</div>}
+    {promptDraft.length > MAX_PROMPT_LENGTH && <div className="dialog-error">The naming prompt must be {MAX_PROMPT_LENGTH} characters or fewer.</div>}
     {error && <div className="dialog-error">{error}</div>}
   </section>;
 }

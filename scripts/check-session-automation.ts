@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { createSessionGroup, getSessionMetadata, listSessionGroups, moveSessionGroup, setSessionMetadata } from "../apps/server/src/session-metadata.ts";
 import { DEFAULT_AUTO_NAME_PROMPT, defaultSessionAutomationSettings, normalizeSessionAutomationSettings, validateSessionAutomationSettings } from "../apps/server/src/session-automation-settings.ts";
-import { buildConversationDigest, chooseAutomationModel, matchSessionGroup, parseSessionTitle, renderGroupingPrompt, renderNamingPrompt, shouldAutoGroup, shouldAutoName, SessionAutomationService, withTurn, trimmedTurns, type AutomationTarget } from "../apps/server/src/session-automation.ts";
+import { chooseAutomationModel, groupingInstruction, matchSessionGroup, parseSessionTitle, shouldAutoGroup, shouldAutoName, SessionAutomationService, withTurn, trimmedTurns, type AutomationTarget } from "../apps/server/src/session-automation.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-session-automation-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -17,9 +17,13 @@ function reply(text: string): AssistantMessage {
 }
 const fakeModel = { provider: "fake", id: "fake-model" } as unknown as Model<any>;
 const otherModel = { provider: "fake", id: "other-model" } as unknown as Model<any>;
+const fixtureMessages = [
+  { role: "user", content: "设计自动命名和自动分组的方案", timestamp: 1 },
+  { role: "user", content: "第一轮完成的回答", timestamp: 2 },
+] as unknown as Context["messages"];
 
 const settings = { value: defaultSessionAutomationSettings() };
-const prompts: string[] = [];
+const requests: Context[] = [];
 const answers: string[] = [];
 const appliedNames: string[] = [];
 const appliedGroups: string[][] = [];
@@ -31,9 +35,14 @@ const service = new SessionAutomationService({
   listGroups: (target) => listSessionGroups(target),
   groupExamples: async () => new Map(),
   resolveModel: (reference) => reference.provider === "fake" && reference.id === "other-model" ? otherModel : undefined,
-  complete: async (_model, prompt) => { prompts.push(prompt); const answer = answers.shift() ?? ""; onRequest?.(); onRequest = undefined; return reply(answer); },
+  complete: async (_model, context) => { requests.push(context); const answer = answers.shift() ?? ""; onRequest?.(); onRequest = undefined; return reply(answer); },
   logError: () => undefined,
 });
+
+function instruction(context: Context | undefined): string | undefined {
+  const message = context?.messages.at(-1);
+  return message && message.role === "user" ? message.content as string : undefined;
+}
 
 function target(overrides: Partial<AutomationTarget> & { sessionId: string }): AutomationTarget {
   return {
@@ -42,10 +51,7 @@ function target(overrides: Partial<AutomationTarget> & { sessionId: string }): A
     title: "",
     isSubagent: false,
     sessionModel: fakeModel,
-    messages: [
-      { role: "user", text: "设计自动命名和自动分组的方案" },
-      { role: "assistant", text: "先确认现有实现，再写设计文档。" },
-    ],
+    context: () => ({ systemPrompt: "You are a fixture agent.", messages: fixtureMessages }),
     applyName: (name) => appliedNames.push(name),
     groupsChanged: (groupIds) => appliedGroups.push(groupIds),
     ...overrides,
@@ -67,28 +73,33 @@ try {
   assert.equal(defaults.autoGroup.enabled, false);
   assert.equal(defaults.utilityModel, null);
   assert.equal(defaults.autoName.prompt, DEFAULT_AUTO_NAME_PROMPT);
-  assert.match(DEFAULT_AUTO_NAME_PROMPT, /\{\{conversation\}\}/);
-  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { enabled: false, prompt: "no placeholder" }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } }), { autoName: { enabled: false, prompt: DEFAULT_AUTO_NAME_PROMPT }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } });
+  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } }), { autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } });
   assert.deepEqual(normalizeSessionAutomationSettings(null), defaults);
-  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { enabled: "yes" } }), defaults);
-  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "Write a title." }, autoGroup: { enabled: false }, utilityModel: null }), /must contain \{\{conversation\}\}/);
+  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { prompt: "   " } }), defaults);
   assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " " }, autoGroup: { enabled: false }, utilityModel: null }), /must not be empty/);
-  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: DEFAULT_AUTO_NAME_PROMPT }, autoGroup: { enabled: false }, utilityModel: { provider: "", id: "x" } }), /provider and model/);
-  assert.deepEqual(validateSessionAutomationSettings({ autoName: { enabled: true, prompt: ` ${DEFAULT_AUTO_NAME_PROMPT} ` }, autoGroup: { enabled: false }, utilityModel: null }), defaults);
+  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "x".repeat(4001) }, autoGroup: { enabled: false }, utilityModel: null }), /4000 characters/);
+  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, utilityModel: { provider: "", id: "x" } }), /provider and model/);
+  assert.deepEqual(validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " Name this session. " }, autoGroup: { enabled: false }, utilityModel: null }), { autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, utilityModel: null });
 
-  // Prompt rendering and answer parsing.
-  assert.equal(renderNamingPrompt("Title for:\n{{conversation}}", "User: hi"), "Title for:\nUser: hi");
-  assert.equal(renderGroupingPrompt([{ id: "a", name: "Work" }], new Map([["a", ["Sprint planning"]]]), "User: hi"), [
-    "Choose at most one existing group for the session below.",
-    "Answer with the exact name of one group from the list, or answer NONE when no group fits the session subject.",
-    "Return the name only, with no quotes and no explanation.",
+  // The grouping instruction lists existing groups with example titles.
+  assert.equal(groupingInstruction([{ id: "a", name: "Work" }], new Map([["a", ["Sprint planning"]]])), [
+    "Choose one existing group for this session, or answer NONE when no group fits.",
     "",
     "Groups:",
     "- Work (examples: Sprint planning)",
     "",
-    "Session:",
-    "User: hi",
+    "Reply with the group name only, or NONE.",
   ].join("\n"));
+  assert.equal(groupingInstruction([{ id: "a", name: "Work" }], new Map()), [
+    "Choose one existing group for this session, or answer NONE when no group fits.",
+    "",
+    "Groups:",
+    "- Work",
+    "",
+    "Reply with the group name only, or NONE.",
+  ].join("\n"));
+
+  // Answer parsing still reads one title or one group name.
   assert.equal(parseSessionTitle('**"Fix the login bug."**'), "Fix the login bug");
   assert.equal(parseSessionTitle("Title: 自动命名方案"), "自动命名方案");
   assert.equal(parseSessionTitle("\n \n"), undefined);
@@ -99,19 +110,6 @@ try {
   assert.equal(matchSessionGroup("none of these", groups), undefined);
   assert.equal(matchSessionGroup("Pi-Ark sessions", groups)?.id, "b");
   assert.equal(matchSessionGroup("Unknown group", groups), undefined);
-  const digest = buildConversationDigest([
-    { role: "user", text: "u".repeat(500) },
-    { role: "user", text: "second" },
-    { role: "user", text: "third" },
-    { role: "user", text: "fourth" },
-    { role: "assistant", text: "a".repeat(900) },
-    { role: "assistant", text: "latest answer" },
-  ]);
-  assert.equal(digest.includes("fourth"), false);
-  assert.equal(digest.includes("latest answer"), true);
-  assert.equal(digest.length <= 3000, true);
-  assert.equal(digest.includes("u".repeat(400)), true);
-  assert.equal(digest.includes("u".repeat(401)), false);
   assert.deepEqual(withTurn([2], 1), [1, 2]);
   assert.deepEqual(trimmedTurns([1, 2, 3], 1), [1]);
   assert.deepEqual(trimmedTurns([2, 3], 1), []);
@@ -129,31 +127,39 @@ try {
   assert.equal(shouldAutoGroup({ turn: 1, isSubagent: false, settings: defaults, metadata: undefined, groupCount: 1 }), false);
   assert.equal(shouldAutoGroup({ turn: 1, isSubagent: false, settings: { ...defaults, autoGroup: { enabled: true } }, metadata: { pinned: false, archived: false, groups: ["a"], updatedAt: "" }, groupCount: 1 }), false);
 
-  // Naming checkpoints: turns 1, 2, and 3, then stop.
+  // The first checkpoint sends the Session context plus the naming instruction.
   answers.push("自动命名方案", "自动命名与分组", "会话自动标题");
   await settle({ sessionId: "session-1" });
   assert.equal(appliedNames.at(-1), "自动命名方案");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].systemPrompt, "You are a fixture agent.");
+  assert.equal(requests[0].messages.length, fixtureMessages.length + 1);
+  assert.deepEqual(requests[0].messages.slice(0, fixtureMessages.length), fixtureMessages);
+  assert.equal(fixtureMessages.length, 2);
+  assert.equal(instruction(requests[0]), DEFAULT_AUTO_NAME_PROMPT);
   let metadata = (await getSessionMetadata(workspace))["session-1"];
   assert.deepEqual(metadata.autoNameTurns, [1]);
   assert.equal(metadata.nameSource, "auto");
-  assert.match(prompts.at(-1) ?? "", /User: 设计自动命名和自动分组的方案/);
   await settle({ sessionId: "session-1", turn: 2, title: "自动命名方案" });
   await settle({ sessionId: "session-1", turn: 3, title: "自动命名与分组" });
   metadata = (await getSessionMetadata(workspace))["session-1"];
   assert.deepEqual(metadata.autoNameTurns, [1, 2, 3]);
   assert.equal(appliedNames.at(-1), "会话自动标题");
-  const promptCount = prompts.length;
+  const requestCount = requests.length;
   await settle({ sessionId: "session-1", turn: 4, title: "会话自动标题" });
-  assert.equal(prompts.length, promptCount);
+  assert.equal(requests.length, requestCount);
 
-  // A user rename stops automatic titles; the manual command still runs.
+  // A user rename stops automatic titles; the manual command still runs with the edited instruction.
+  settings.value = { ...defaults, autoName: { ...defaults.autoName, prompt: "Name this session briefly." } };
   await setSessionMetadata(workspace, "session-2", { nameSource: "user" });
   await settle({ sessionId: "session-2", title: "My title" });
-  assert.equal(prompts.length, promptCount);
+  assert.equal(requests.length, requestCount);
   answers.push("Manually named");
   const manual = await service.runManual(target({ sessionId: "session-2", title: "My title" }));
   assert.equal(manual.name, "Manually named");
   assert.equal(appliedNames.at(-1), "Manually named");
+  assert.equal(instruction(requests.at(-1)), "Name this session briefly.");
+  settings.value = defaults;
 
   // An empty answer is a failure that still records the checkpoint.
   await settle({ sessionId: "session-3" });
@@ -164,7 +170,7 @@ try {
   await settle({ sessionId: "session-3", turn: 2 });
   assert.equal(appliedNames.at(-1), "Retitled after failure");
 
-  // Grouping uses existing groups, keeps the Session ungrouped on NONE, and stops once grouped.
+  // Grouping appends its own instruction, keeps the Session ungrouped on NONE, and stops once grouped.
   await createSessionGroup(workspace, "Pi-Ark");
   const groupId = (await listSessionGroups(workspace))[0].id;
   settings.value = { ...defaults, autoName: { ...defaults.autoName, enabled: false }, autoGroup: { enabled: true } };
@@ -174,9 +180,12 @@ try {
   assert.deepEqual(metadata.groups, [groupId]);
   assert.deepEqual(metadata.autoGroupTurns, [1]);
   assert.deepEqual(appliedGroups.at(-1), [groupId]);
-  const groupedPromptCount = prompts.length;
+  assert.match(instruction(requests.at(-1)) ?? "", /^Choose one existing group/);
+  assert.match(instruction(requests.at(-1)) ?? "", /- Pi-Ark/);
+  assert.equal(requests.at(-1)?.messages.length, fixtureMessages.length + 1);
+  const groupedRequestCount = requests.length;
   await settle({ sessionId: "session-4", turn: 2 });
-  assert.equal(prompts.length, groupedPromptCount);
+  assert.equal(requests.length, groupedRequestCount);
   answers.push("NONE");
   await settle({ sessionId: "session-5" });
   const noneMetadata = (await getSessionMetadata(workspace))["session-5"];
@@ -185,13 +194,13 @@ try {
 
   // The switch turns grouping off, and subagent Sessions never run.
   settings.value = { ...defaults, autoName: { ...defaults.autoName, enabled: false } };
-  const offPromptCount = prompts.length;
+  const offRequestCount = requests.length;
   await settle({ sessionId: "session-6" });
-  assert.equal(prompts.length, offPromptCount);
+  assert.equal(requests.length, offRequestCount);
   settings.value = { ...defaults, autoGroup: { enabled: true } };
-  const subagentPromptCount = prompts.length;
+  const subagentRequestCount = requests.length;
   await settle({ sessionId: "session-7", isSubagent: true });
-  assert.equal(prompts.length, subagentPromptCount);
+  assert.equal(requests.length, subagentRequestCount);
 
   // A rollback removes checkpoints above the current turn.
   await setSessionMetadata(workspace, "session-10", { autoNameTurns: [1, 2, 3] });

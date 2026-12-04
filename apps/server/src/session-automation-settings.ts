@@ -1,13 +1,5 @@
-/** Placeholder in the naming prompt that receives the conversation digest. */
-export const AUTO_NAME_PLACEHOLDER = "{{conversation}}";
-
-export const DEFAULT_AUTO_NAME_PROMPT = `Write a title for the conversation below.
-Use the language the user writes in.
-Describe the concrete task or subject, 2 to 6 words.
-Return only the title on one line, with no quotes and no trailing punctuation.
-
-Conversation:
-{{conversation}}`;
+export const DEFAULT_AUTO_NAME_PROMPT = `Name this session with a concise title in the same language as the conversation.
+Reply with the title only on one line, 2 to 6 words, without quotes and without trailing punctuation.`;
 
 const MAX_PROMPT_LENGTH = 4000;
 
@@ -46,7 +38,7 @@ export function normalizeSessionAutomationSettings(input: unknown): SessionAutom
   return {
     autoName: {
       enabled: typeof autoName.enabled === "boolean" ? autoName.enabled : defaults.autoName.enabled,
-      prompt: prompt && prompt.length <= MAX_PROMPT_LENGTH && prompt.includes(AUTO_NAME_PLACEHOLDER) ? prompt : defaults.autoName.prompt,
+      prompt: prompt && prompt.length <= MAX_PROMPT_LENGTH ? prompt : defaults.autoName.prompt,
     },
     autoGroup: { enabled: typeof autoGroup.enabled === "boolean" ? autoGroup.enabled : defaults.autoGroup.enabled },
     utilityModel: modelReference(raw.utilityModel),
@@ -65,7 +57,6 @@ export function validateSessionAutomationSettings(input: unknown): SessionAutoma
   const prompt = autoName.prompt.trim();
   if (!prompt) throw Object.assign(new Error("The naming prompt must not be empty"), { statusCode: 400 });
   if (prompt.length > MAX_PROMPT_LENGTH) throw Object.assign(new Error(`The naming prompt must be ${MAX_PROMPT_LENGTH} characters or fewer`), { statusCode: 400 });
-  if (!prompt.includes(AUTO_NAME_PLACEHOLDER)) throw Object.assign(new Error(`The naming prompt must contain ${AUTO_NAME_PLACEHOLDER}`), { statusCode: 400 });
   if (raw.utilityModel !== null && raw.utilityModel !== undefined) {
     const reference = modelReference(raw.utilityModel);
     if (!reference) throw Object.assign(new Error("Utility model must be a provider and model"), { statusCode: 400 });

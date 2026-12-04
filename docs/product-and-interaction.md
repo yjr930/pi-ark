@@ -322,7 +322,7 @@ Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release a
 
 Utility model 与两个开关在更改后立即保存，保存结果显示在页面顶部。Utility model 的第一项是 Same as the Session；其余选项来自已启用的模型，选择结果用于命名与分组请求。
 
-Naming prompt 使用代码编辑样式的文本框，并提示用 `{{conversation}}` 标记对话内容的位置。Save naming prompt 在内容为空、缺少占位符或与已保存内容一致时不可操作；Reset to default 把文本框恢复为内置模板，仍需保存。保存失败时区块内显示原因。
+Naming prompt 使用代码编辑样式的文本框，指令会附加在会话上下文之后发送。该指令不写入会话记录，后续模型请求也不包含它。Save naming prompt 在内容为空、超过 4000 个字符或与已保存内容一致时不可操作；Reset to default 把文本框恢复为内置指令，仍需保存。保存失败时区块内显示原因。
 
 ### Memory
 

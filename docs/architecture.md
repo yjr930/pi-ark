@@ -96,7 +96,7 @@ docs/               产品、架构、使用和集成文档
 | Subagent store | `apps/server/src/subagent-store.ts` | 委派记录的保存、关系查询与中断恢复 |
 | Attachments | `apps/server/src/attachments.ts` | 限额检查、文件名清理、保存和 image content 转换 |
 | Session metadata | `apps/server/src/session-metadata.ts` | Pin、Archive、group、group 顺序、名称来源、自动检查点记录和串行原子写入 |
-| Session automation | `apps/server/src/session-automation.ts`、`session-automation-settings.ts` | 检查点任务队列、对话摘要、命名与分组提示词、模型请求、结果解析与写入；设置默认值、归一化与保存校验 |
+| Session automation | `apps/server/src/session-automation.ts`、`session-automation-settings.ts` | 检查点任务队列、Session 上下文与指令拼装、模型请求、结果解析与写入；设置默认值、归一化与保存校验 |
 | Workspace Notebook | `apps/server/src/workspace-notebook.ts` | Workspace 临时笔记的读取与串行原子写入 |
 | Workspace Memory | `apps/server/src/workspace-memory.ts`、`memory-settings.ts`、`memory-routes.ts`、`agent-tools/memory.ts`、`agent-tools/memory-prompt.ts` | 默认值与覆盖选项、记忆条目、用户确认、来源检查、主动提议提示词和请求时召回 |
 | File search | `apps/server/src/file-search.ts` | Workspace 文件清单缓存、关键词打分与输入框文件补全查询 |
@@ -374,7 +374,7 @@ Composer 的文件补全调用 `FileSearchIndex.search()`。每个 Workspace 在
 
 检查点任务读取 `preferences.sessionAutomation` 和 Session metadata。命名条件：开关开启、检查点编号在 1 到 3、`nameSource` 不为 `user`、该编号未在 `autoNameTurns` 中。分组条件：开关开启、编号在 1 到 3、`groups` 为空、Workspace 至少有一个 group、编号未在 `autoGroupTurns` 中。
 
-模型请求通过 `SettingsService.modelRuntime.completeSimple()` 发出，`maxTokens` 为 128，不设置 `reasoning`，超时 20 秒。辅助模型从 `preferences.sessionAutomation.utilityModel` 解析，值为空或模型不存在时使用 Session 当前模型。命名提示词来自设置模板，分组提示词固定；两者共用 `buildConversationDigest()` 生成的对话摘要（前三条 user message 与最近一条 assistant 文本，逐条与整体截断）。
+模型请求通过 `SettingsService.modelRuntime.completeSimple()` 发出，`maxTokens` 为 128，不设置 `reasoning`，超时 20 秒。辅助模型从 `preferences.sessionAutomation.utilityModel` 解析，值为空或模型不存在时使用 Session 当前模型。请求上下文由 `handle.session.systemPrompt` 与 `buildSessionContext()` 的消息组成，消息经 `convertToLlm()` 转换后发送。命名指令来自设置，分组指令固定；两者都作为一条额外的 user message 追加在上下文末尾，只存在于本次请求，不写入 Session。
 
 命名结果经 `parseSessionTitle()` 规范化后调用 `handle.session.setSessionName()`，触发 `session_info_changed`。分组结果经 `matchSessionGroup()` 匹配已有 group 名称后写入 Session metadata。结果应用前重新读取设置与 metadata：开关已关闭、用户已改名或 group 已变更时丢弃对应结果。检查点编号无论成败都写入 `autoNameTurns` 或 `autoGroupTurns`；Rollback 截短分支后，下一次检查点删除大于当前编号的记录。
 
@@ -837,7 +837,7 @@ interface TerminalInfo {
 | GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
 | PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
-| GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题与自动分组设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名提示词占位符与辅助模型是否属于已启用模型 |
+| GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题与自动分组设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名指令长度与辅助模型是否属于已启用模型 |
 | GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
 | GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令、latest release 和 `updateProgress` |

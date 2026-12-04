@@ -1,29 +1,16 @@
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { WorkspaceDefinition } from "./config.js";
 import type { SessionGroup, SessionMetadata, SessionMetadataPatch } from "./session-metadata.js";
-import { AUTO_NAME_PLACEHOLDER, type SessionAutomationModelReference, type SessionAutomationSettings } from "./session-automation-settings.js";
+import type { SessionAutomationModelReference, SessionAutomationSettings } from "./session-automation-settings.js";
 
 export const MAX_AUTOMATION_TURNS = 3;
-export const GROUPING_PROMPT_TEMPLATE = `Choose at most one existing group for the session below.
-Answer with the exact name of one group from the list, or answer NONE when no group fits the session subject.
-Return the name only, with no quotes and no explanation.
-
-Groups:
-{{groups}}
-
-Session:
-{{conversation}}`;
-
-const DIGEST_USER_LIMIT = 400;
-const DIGEST_ASSISTANT_LIMIT = 800;
-const DIGEST_TOTAL_LIMIT = 3000;
 const TITLE_LIMIT = 60;
 const DEFAULT_TIMEOUT_MS = 20_000;
 
-export interface AutomationMessage {
-  role: "user" | "assistant";
-  text: string;
+export interface AutomationContext {
+  systemPrompt?: string;
+  messages: Context["messages"];
 }
 
 export interface AutomationTarget {
@@ -35,7 +22,8 @@ export interface AutomationTarget {
   title: string;
   isSubagent: boolean;
   sessionModel: Model<Api> | undefined;
-  messages: AutomationMessage[];
+  /** Session context the agent would send, read only when a request runs. */
+  context(): AutomationContext;
   applyName(name: string): void;
   groupsChanged(groupIds: string[]): void;
 }
@@ -48,7 +36,7 @@ export interface SessionAutomationDependencies {
   /** Example Session titles per group, used to describe existing groups to the model. */
   groupExamples(workspace: WorkspaceDefinition): Promise<Map<string, string[]>>;
   resolveModel(reference: SessionAutomationModelReference): Model<Api> | undefined;
-  complete(model: Model<Api>, prompt: string, signal: AbortSignal): Promise<AssistantMessage>;
+  complete(model: Model<Api>, context: Context, signal: AbortSignal): Promise<AssistantMessage>;
   logError?(message: string, error: unknown): void;
   timeoutMs?: number;
 }
@@ -58,25 +46,20 @@ function clip(text: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit) : value;
 }
 
-/** Builds the conversation block that both prompts share. */
-export function buildConversationDigest(messages: AutomationMessage[]): string {
-  const users = messages.filter((message) => message.role === "user" && message.text.trim()).slice(0, MAX_AUTOMATION_TURNS);
-  const assistant = [...messages].reverse().find((message) => message.role === "assistant" && message.text.trim());
-  const blocks = users.map((message) => `User: ${clip(message.text, DIGEST_USER_LIMIT)}`);
-  if (assistant) blocks.push(`Assistant: ${clip(assistant.text, DIGEST_ASSISTANT_LIMIT)}`);
-  return clip(blocks.join("\n\n"), DIGEST_TOTAL_LIMIT);
-}
-
-export function renderNamingPrompt(template: string, conversation: string): string {
-  return template.replaceAll(AUTO_NAME_PLACEHOLDER, conversation);
-}
-
-export function renderGroupingPrompt(groups: SessionGroup[], examples: Map<string, string[]>, conversation: string): string {
+/** Instruction appended after the Session context when the model picks a group. */
+export function groupingInstruction(groups: SessionGroup[], examples: Map<string, string[]>): string {
   const lines = groups.map((group) => {
     const sample = examples.get(group.id) ?? [];
     return sample.length > 0 ? `- ${group.name} (examples: ${sample.join("; ")})` : `- ${group.name}`;
-  }).join("\n");
-  return GROUPING_PROMPT_TEMPLATE.replace("{{groups}}", lines).replaceAll("{{conversation}}", conversation);
+  });
+  return [
+    "Choose one existing group for this session, or answer NONE when no group fits.",
+    "",
+    "Groups:",
+    ...lines,
+    "",
+    "Reply with the group name only, or NONE.",
+  ].join("\n");
 }
 
 function cleanAnswerLine(line: string): string {
@@ -205,14 +188,13 @@ export class SessionAutomationService {
     const groupRecords = trimmedTurns(metadata?.autoGroupTurns, target.turn);
     if (groupRecords) patch.autoGroupTurns = groupRecords;
 
-    const digest = buildConversationDigest(target.messages);
     const model = chooseAutomationModel(settings.utilityModel, (reference) => this.dependencies.resolveModel(reference), target.sessionModel);
 
     if (shouldAutoName({ turn: target.turn, title: target.title, isSubagent: target.isSubagent, settings, metadata })) {
       patch.autoNameTurns = withTurn(nameRecords ?? metadata?.autoNameTurns, target.turn);
       let title: string | undefined;
       try {
-        title = await this.requestTitle(target, settings, model, digest);
+        title = await this.requestTitle(target, settings, model);
       } catch (error) {
         this.logError("Session auto naming request failed", error);
       }
@@ -232,7 +214,7 @@ export class SessionAutomationService {
       patch.autoGroupTurns = withTurn(groupRecords ?? metadata?.autoGroupTurns, target.turn);
       let group: SessionGroup | undefined;
       try {
-        group = await this.requestGroup(target, model, groups, await this.dependencies.groupExamples(target.workspace), digest);
+        group = await this.requestGroup(target, model, groups, await this.dependencies.groupExamples(target.workspace));
       } catch (error) {
         this.logError("Session auto grouping request failed", error);
       }
@@ -252,21 +234,23 @@ export class SessionAutomationService {
     if (patch.groups) target.groupsChanged(patch.groups);
   }
 
-  private async requestTitle(target: AutomationTarget, settings: SessionAutomationSettings, model: Model<Api> | undefined, digest = buildConversationDigest(target.messages)): Promise<string | undefined> {
+  private async requestTitle(target: AutomationTarget, settings: SessionAutomationSettings, model: Model<Api> | undefined): Promise<string | undefined> {
     if (!model) return undefined;
-    const prompt = renderNamingPrompt(settings.autoName.prompt, digest);
-    const answer = await this.complete(model, prompt);
+    const answer = await this.complete(model, target, settings.autoName.prompt);
     return parseSessionTitle(answer);
   }
 
-  private async requestGroup(target: AutomationTarget, model: Model<Api> | undefined, groups: SessionGroup[], examples: Map<string, string[]>, digest: string): Promise<SessionGroup | undefined> {
+  private async requestGroup(target: AutomationTarget, model: Model<Api> | undefined, groups: SessionGroup[], examples: Map<string, string[]>): Promise<SessionGroup | undefined> {
     if (!model || groups.length === 0) return undefined;
-    const answer = await this.complete(model, renderGroupingPrompt(groups, examples, digest));
+    const answer = await this.complete(model, target, groupingInstruction(groups, examples));
     return matchSessionGroup(answer, groups);
   }
 
-  private async complete(model: Model<Api>, prompt: string): Promise<string> {
-    const message = await this.dependencies.complete(model, prompt, AbortSignal.timeout(this.dependencies.timeoutMs ?? DEFAULT_TIMEOUT_MS));
+  /** Sends the Session context with one extra user message that the Session never stores. */
+  private async complete(model: Model<Api>, target: AutomationTarget, instruction: string): Promise<string> {
+    const context = target.context();
+    const messages = [...context.messages, { role: "user" as const, content: instruction, timestamp: Date.now() }];
+    const message = await this.dependencies.complete(model, { systemPrompt: context.systemPrompt, messages }, AbortSignal.timeout(this.dependencies.timeoutMs ?? DEFAULT_TIMEOUT_MS));
     if (message.stopReason === "error") throw new Error(message.errorMessage || "Model request failed");
     return contentText(message.content);
   }

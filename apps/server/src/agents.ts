@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { createAgentSession, SessionManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { convertToLlm, createAgentSession, SessionManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@earendil-works/pi-ai";
 import type { WebSocket } from "ws";
 import type { WorkspaceDefinition } from "./config.js";
@@ -228,7 +228,7 @@ export class AgentService {
       listGroups: (workspace) => listSessionGroups(workspace),
       groupExamples: (workspace) => this.groupExamples(workspace),
       resolveModel: (reference) => this.settings.modelRuntime.getModel(reference.provider, reference.id),
-      complete: (model, prompt, signal) => this.settings.modelRuntime.completeSimple(model, { messages: [{ role: "user", content: prompt, timestamp: Date.now() }] }, { maxTokens: 128, signal }),
+      complete: (model, context, signal) => this.settings.modelRuntime.completeSimple(model, context, { maxTokens: 128, signal }),
     });
   }
 
@@ -316,7 +316,6 @@ export class AgentService {
   private automationTarget(handle: AgentHandle): AutomationTarget {
     const messages = this.snapshotMessages(handle);
     const users = messages.filter((message) => message.role === "user" && !("steering" in message && message.steering));
-    const assistant = [...messages].reverse().find((message) => message.role === "assistant");
     const runtime: SettingsService["modelRuntime"] | undefined = this.settings.modelRuntime;
     const sessionModel = handle.session.model;
     return {
@@ -326,10 +325,7 @@ export class AgentService {
       title: handle.session.sessionName || "",
       isSubagent: Boolean(this.subagents.store.state(handle.workspace, handle.session.sessionId).origin),
       sessionModel: sessionModel && runtime?.getProvider(sessionModel.provider) ? sessionModel : undefined,
-      messages: [
-        ...users.slice(0, 3).map((message) => ({ role: "user" as const, text: userMessageText(message) })),
-        ...(assistant ? [{ role: "assistant" as const, text: messageContentText(assistant) }] : []),
-      ],
+      context: () => ({ systemPrompt: handle.session.systemPrompt, messages: convertToLlm(handle.session.sessionManager.buildSessionContext().messages) }),
       applyName: (name) => { if (!handle.closing) handle.session.setSessionName(name); },
       groupsChanged: (groupIds) => this.broadcast(handle, { type: "session-meta", groups: groupIds }),
     };
