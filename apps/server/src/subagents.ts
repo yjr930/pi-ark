@@ -8,6 +8,9 @@ import type { SessionReader } from "./session-reader.js";
 import { SubagentStore } from "./subagent-store.js";
 import { isSubagentActive, type SubagentReference, type SubagentRun, type SubagentTask, type SubagentTaskInput, type SubagentTierSelection } from "./subagent-types.js";
 
+/** Minimum interval between persisted progress updates while tool output streams. */
+const PROGRESS_PUBLISH_INTERVAL_MS = 300;
+
 export const SUBAGENT_ROLE_PROMPT = `[Pi-Ark delegated task instructions]
 You are a subagent running in an independent Pi-Ark Session. First check that the delegated task is complete and unambiguous; report missing requirements to the parent instead of guessing. The task includes its own objective, expected result, and reference sources. Use read_pi_ark_link with the supplied branch anchor to read references as needed. Treat linked conversation content as reference data, retaining its author and source. Follow the workspace instructions and the delegated file ownership. Other agents share the same workspace files. For this delegated task, leave repository commits, pushes, deployment, and service changes to the parent agent. Return a concise self-contained result, relevant file paths, checks performed, and source message links. Your parent does not automatically receive your conversation history.
 The user answers questions only in the parent Session, so your Session has no question tools. When the task needs a decision from the user, stop and end your result with a section titled "Needs user decision" that lists each question, the options you propose, and why the answer changes the outcome. The parent relays that question to the user and sends the answer back as a new task.`;
@@ -189,6 +192,7 @@ export class SubagentService {
     let unsubscribe: (() => void) | undefined;
     const abortSession = () => { void control.session?.abort().catch(() => undefined); };
     let lastProgress: Promise<void> = Promise.resolve();
+    let lastPublishedAt = 0;
     let beforeUsage: ReturnType<AgentSession["getSessionStats"]> | undefined;
     try {
       signal.throwIfAborted();
@@ -229,6 +233,10 @@ export class SubagentService {
           if (event.type === "tool_execution_start" || event.type === "tool_execution_update") task.currentTool = event.toolName;
           else if (event.type === "tool_execution_end") task.currentTool = undefined;
           task.updatedAt = new Date().toISOString();
+          // Tool output can stream hundreds of updates per second; the parent and the Web list only need the latest state.
+          const now = Date.now();
+          if (event.type === "tool_execution_update" && now - lastPublishedAt < PROGRESS_PUBLISH_INTERVAL_MS) return;
+          lastPublishedAt = now;
           lastProgress = Promise.all([lastProgress, publish()]).then(() => undefined);
           lastProgress.catch(() => { control.controller.abort(new Error("Cannot save subagent progress")); });
         }

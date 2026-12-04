@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../apps/web/src/conversation.ts";
 import type { AgentMessage, ContentBlock, SubagentRun } from "../apps/web/src/types.ts";
-import { subagentCounts, subagentFinished, subagentListItems } from "../apps/web/src/subagent-view.ts";
+import { subagentCallTasks, subagentCounts, subagentFinished, subagentListItems } from "../apps/web/src/subagent-view.ts";
 import { formatMessageTime } from "../apps/web/src/message-time.ts";
 
 const localMessageDate = new Date(2026, 0, 2, 3, 4, 5);
@@ -185,4 +185,15 @@ for (const state of ["completed", "failed", "cancelled", "interrupted"] as const
 const legacyAgents = subagentListItems([run("legacy", time(1), [{ ...task("finished", "completed"), finishedAt: time(4), startedAt: time(2) }, { ...task("started", "running"), startedAt: time(3) }, task("queued", "queued")])]);
 assert.deepEqual(legacyAgents.map((item) => item.updatedAt), [time(4), time(3), time(1)]);
 assert.deepEqual(subagentCounts([]), { running: 0, complete: 0, total: 0 });
+const delegatedCall = { type: "toolCall" as const, id: "delegated", name: "subagent", arguments: { tasks: [{ title: "First task" }, { title: "Second task" }] } };
+assert.deepEqual(subagentCallTasks(delegatedCall, undefined).map((item) => item.title), ["First task", "Second task"]);
+assert.deepEqual(subagentCallTasks(delegatedCall, olderRun).map((item) => [item.title, item.state, item.sessionLink]), [
+  ["Agent continued", "completed", "pi-ark://workspace/check/session/continued"],
+  ["Agent failed", "failed", "pi-ark://workspace/check/session/failed"],
+  ["Agent complete", "completed", "pi-ark://workspace/check/session/complete"],
+  ["Agent deleted", "completed", "pi-ark://workspace/check/session/deleted"],
+]);
+assert.deepEqual(subagentCallTasks({ arguments: { tasks: [{}, { title: "Named" }, { title: "" }] } }, undefined), [{ title: "Named" }]);
+assert.deepEqual(subagentCallTasks({ arguments: {} }, undefined), []);
+assert.deepEqual(subagentCallTasks(undefined, undefined), []);
 console.log("conversation checks passed");

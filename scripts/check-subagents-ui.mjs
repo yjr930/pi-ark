@@ -73,6 +73,7 @@ try {
   appendCalls(parent, normalCalls("between"));
   appendCalls(parent, [...normalCalls("mixed-before"), { name: "subagent", label: "Mixed message delegation" }, ...normalCalls("mixed-after")]);
   appendCalls(parent, normalCalls("after"));
+  appendCalls(parent, [{ name: "subagent", label: "Parallel delegation one" }, { name: "subagent", label: "Parallel delegation two" }]);
   parent.appendMessage(answer(`[Read delegated result](${tasks[0].resultLink})`));
   const run = { version: 1, id: randomUUID(), parentSessionId: parent.getSessionId(), parentLink: pinnedPiArkLink(internalMessageLink(workspace.id, parent.getSessionId(), parentSource.messageId), parentLeaf), parentLeafEntryId: parentLeaf, toolCallId: standaloneCallIds[0], createdAt: time(0), revision: 1, model: { provider: "openai", id: "fixture" }, thinkingLevel: "off", tools: ["read", "read_pi_ark_link"], systemPromptAppend: "", tasks };
   const runDir = join(workspace.path, ".pi-ark", "subagent-runs"); await mkdir(runDir); await writeFile(join(runDir, `${run.id}.json`), JSON.stringify(run));
@@ -95,6 +96,8 @@ try {
   page.on("pageerror", (error) => browserErrors.push(`pageerror: ${error.message}`));
   page.on("console", (message) => { if (message.type() === "error" && !/401 \(Unauthorized\)/.test(message.text())) browserErrors.push(`console: ${message.text()}`); });
   page.on("response", (response) => { if (response.status() >= 500) browserErrors.push(`HTTP ${response.status()}: ${response.url()}`); });
+  let sessionListRequests = 0;
+  page.on("request", (request) => { const url = new URL(request.url()); if (request.method() === "GET" && url.pathname === `/api/workspaces/${workspace.id}/sessions`) sessionListRequests += 1; });
   const sockets = new Map();
   await page.routeWebSocket(/\/ws\/agent\//, (socket) => {
     const upstream = socket.connectToServer();
@@ -183,7 +186,7 @@ try {
   await badge.click();
   await page.locator(".run-collapse > summary").click();
   const subagentTools = page.locator(".is-subagent-tool");
-  await expect(subagentTools).toHaveCount(2);
+  await expect(subagentTools).toHaveCount(4);
   const toggles = page.getByRole("button", { name: /^show more tool calls/ });
   await expect(toggles).toHaveCount(3);
   for (const tool of await subagentTools.all()) {
@@ -193,16 +196,30 @@ try {
   }
   const sizes = await page.evaluate(() => ({ normal: [...document.querySelectorAll(".feed-tool-details:not(.is-subagent-tool) > summary")].map((element) => element.getBoundingClientRect().height).find((height) => height > 0), subagents: [...document.querySelectorAll(".is-subagent-tool > summary")].map((element) => element.getBoundingClientRect().height) }));
   assert.ok(sizes.normal > 0, JSON.stringify(sizes));
-  for (const height of sizes.subagents) assert.ok(Math.abs(height - sizes.normal * 2) <= 1, JSON.stringify(sizes));
-  const splitRow = subagentTools.first();
-  assert.equal(await splitRow.locator(".feed-tool-divider").count(), 1);
-  const jump = splitRow.locator(".feed-tool-jump");
-  assert.equal(await jump.evaluate((element) => element.tagName), "A");
-  assert.match(await jump.getAttribute("href"), /session=/);
-  assert.match((await jump.textContent()) || "", /subagent/);
-  assert.ok(((await splitRow.locator(".feed-tool-title").textContent()) || "").trim().length > 0);
-  await splitRow.locator(".feed-tool-title").click();
-  await expect(splitRow).toHaveAttribute("open", "");
+  assert.ok(sizes.subagents.filter((height) => Math.abs(height - sizes.normal * 2) <= 1).length === 3, JSON.stringify(sizes));
+  const delegatedCard = subagentTools.filter({ has: page.locator(".feed-tool-task", { hasText: "Child task 1" }) });
+  await expect(delegatedCard).toHaveCount(1);
+  assert.equal(await delegatedCard.locator(".feed-tool-divider").count(), 0);
+  assert.equal(((await delegatedCard.locator(".feed-tool-title").textContent()) || "").trim(), "3 tasks");
+  const delegatedTasks = delegatedCard.locator(".feed-tool-task");
+  await expect(delegatedTasks).toHaveCount(3);
+  const parallelCards = await page.locator(".is-subagent-tool").evaluateAll((elements) => elements.map((element) => element.textContent || ""));
+  assert.equal(parallelCards.filter((text) => text.includes("Parallel delegation")).length, 2, JSON.stringify(parallelCards));
+  assert.deepEqual((await delegatedTasks.locator("strong").allTextContents()).map((title) => title.trim()), ["Child task 1", "Child task 2", "Child task 3"]);
+  for (const taskRow of await delegatedTasks.all()) {
+    assert.equal(await taskRow.evaluate((element) => element.tagName), "A");
+    assert.match(await taskRow.getAttribute("href"), /session=/);
+    assert.match(((await taskRow.locator(".feed-tool-task-state").textContent()) || "").trim(), /^(completed|running)$/);
+  }
+  const singleCard = subagentTools.filter({ hasText: "Mixed message delegation" });
+  assert.equal(await singleCard.locator(".feed-tool-task").count(), 0);
+  assert.equal(await singleCard.locator(".feed-tool-open").count(), 0);
+  const delegatedHeight = await delegatedCard.evaluate((element) => element.getBoundingClientRect().height);
+  const singleHeight = await singleCard.evaluate((element) => element.getBoundingClientRect().height);
+  assert.ok(delegatedHeight > singleHeight, JSON.stringify({ delegatedHeight, singleHeight, sizes }));
+  for (const row of await delegatedTasks.all()) assert.ok((await row.boundingBox()).height >= 12);
+  await delegatedCard.locator(".feed-tool-title").click();
+  await expect(delegatedCard).toHaveAttribute("open", "");
   for (const prefix of ["before", "between", "after"]) {
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-1\\.md$`) })).not.toBeVisible();
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-5\\.md$`) })).toBeVisible();
@@ -210,11 +227,18 @@ try {
   for (const prefix of ["mixed-before", "mixed-after"]) await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-1\\.md$`) })).toBeVisible();
   for (let index = 0; index < 3; index += 1) await toggles.first().click();
   await expect(page.getByRole("button", { name: "show fewer tool calls", exact: true })).toHaveCount(3);
-  await expect(subagentTools.locator("summary")).toHaveCount(2);
+  await expect(subagentTools.locator("summary")).toHaveCount(4);
   for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "show fewer tool calls", exact: true }).first().click();
   for (const tool of await subagentTools.all()) await expect(tool.locator("summary")).toBeVisible();
 
   phase = "child navigation and permanent composer removal";
+  const listRequestsBefore = sessionListRequests;
+  await delegatedTasks.filter({ hasText: "Child task 3" }).click();
+  assert.equal(sessionListRequests, listRequestsBefore, "An internal link to a listed Session reuses the cached Session list");
+  await page.getByRole("heading", { name: "Child task 3", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("session"), tasks[2].sessionId);
+  await page.locator(".parent-agent-bar .parent-agent-title").click();
+  await page.getByRole("heading", { name: "Parent subagent fixture", exact: true }).waitFor();
   await openList(); await completed.locator("summary").click();
   await completedRows.filter({ hasText: "Child task 1" }).click();
   await page.getByRole("heading", { name: "Child task 1", exact: true }).waitFor();
