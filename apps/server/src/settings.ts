@@ -32,7 +32,19 @@ export interface ModelPreferencesInput {
 const MODEL_REFRESH_TIMEOUT_MS = 30_000;
 
 export function createGlobalSettingsManager(cwd: string): SettingsManager {
-  return SettingsManager.create(cwd, piArkAgentDir, { projectTrusted: false });
+  const manager = SettingsManager.create(cwd, piArkAgentDir, { projectTrusted: false });
+  keepStreamingCacheWarming(manager);
+  return manager;
+}
+
+/**
+ * pi 1.5.1 moved the default cache warming mode from `streaming` to `idle`, which keeps prompt caches warm
+ * for up to 30 minutes after a run. Pi-Ark keeps the streaming behavior unless the settings file names a
+ * mode, so upgrading the SDK does not add background requests on its own.
+ */
+function keepStreamingCacheWarming(manager: SettingsManager): void {
+  if (manager.getSettings().cacheWarming !== undefined) return;
+  manager.setCacheWarmingMode("streaming");
 }
 
 export class SettingsService {

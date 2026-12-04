@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createAgentSession, SessionManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { WebSocket } from "ws";
 import type { WorkspaceDefinition } from "./config.js";
 import { ensureWorkspaceState, loadGlobalPreferences, piArkAgentDir } from "./config.js";
@@ -585,26 +586,37 @@ export class AgentService {
     if (handle.session.isStreaming && this.isExtensionCommand(handle, promptText)) {
       await handle.session.prompt(promptText, { images });
     } else if (handle.session.isStreaming) {
-      const queued: QueueItem = { id: randomUUID(), mode: "followUp", text: promptText, images };
-      handle.queue.push(queued);
-      this.publishQueueState(handle);
-      try {
-        const disposition = await handle.session.followUp(promptText, images);
-        if (disposition !== "queued") { handle.queue = handle.queue.filter((item) => item.id !== queued.id); this.publishQueueState(handle); }
-      } catch (error) {
-        handle.queue = handle.queue.filter((item) => item.id !== queued.id);
-        this.publishQueueState(handle);
-        throw error;
-      }
+      await this.queueFollowUp(handle, promptText, images);
     } else {
       try { await handle.session.prompt(promptText, { images }); }
       catch (error) {
+        // pi 1.8 rejects a prompt that reaches a run started after the streaming check above, so queue it like the streaming case.
+        if (this.isAgentBusyError(error)) { await this.queueFollowUp(handle, promptText, images); return; }
         if (handle.runtimeState !== "error") {
           this.setRuntimeStatus(handle, "error", error instanceof Error ? error.message : "Agent prompt failed");
           handle.updateRevision += 1;
         }
         throw error;
       }
+    }
+  }
+
+  /** Whether pi rejected the prompt because another run started before it could be accepted. */
+  private isAgentBusyError(error: unknown): boolean {
+    return error instanceof Error && error.message.startsWith("Agent is already processing");
+  }
+
+  private async queueFollowUp(handle: AgentHandle, text: string, images: ImageContent[]): Promise<void> {
+    const queued: QueueItem = { id: randomUUID(), mode: "followUp", text, images };
+    handle.queue.push(queued);
+    this.publishQueueState(handle);
+    try {
+      const disposition = await handle.session.followUp(text, images);
+      if (disposition !== "queued") { handle.queue = handle.queue.filter((item) => item.id !== queued.id); this.publishQueueState(handle); }
+    } catch (error) {
+      handle.queue = handle.queue.filter((item) => item.id !== queued.id);
+      this.publishQueueState(handle);
+      throw error;
     }
   }
 

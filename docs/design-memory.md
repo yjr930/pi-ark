@@ -82,7 +82,7 @@ Memory 与 **Proactive suggestions** 同时开启时，Pi-Ark 在主 Session 的
 | Workspace 的服务与 API | Memory API 提供全局默认值和 Workspace 设置，沿用 Workspace 注册查找与登录检查，并处理条目的读写、建议审阅和导出。工具根据当前 runtime 的 Workspace 定位存储范围。{[Memory API](architecture.md#http-api)；[`WorkspaceService.get`](../apps/server/src/workspaces.ts)。} |
 | `AgentService.instantiateSession()` | 为主 Session 注册 Memory 工具与扩展工厂，通过 `DefaultResourceLoader` 的 `extensionFactories` 安装宿主扩展。{[`AgentService`](../apps/server/src/agents.ts)；[ResourceLoader](../apps/server/src/resource-loader.ts)。} |
 | Pi SDK 的 `before_agent_start` | 按 Workspace 的生效设置选择 Memory 工具。Memory 和主动提议均启用时，扩展设置 `systemPromptOptions.sections.pi_ark_memory`，否则移除该段。SDK 将其与用户已有提示词一起组装。{[Memory 扩展](../apps/server/src/agent-tools/memory.ts)；[SDK 接入说明](research.md#workspace-memory-的-sdk-接入)。} |
-| Pi SDK 的 `context_with_system` | 在模型请求的副本中将短目录附于最近一条 user message，明确标为参考资料，并保留系统指令、工具定义与消息顺序。{[Pi 的扩展文档：context_with_system](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/extensions.md#context_with_system)。} |
+| Pi SDK 的 `context_with_system` | 在模型请求的副本中将短目录附于最近一条 user message，明确标为参考资料，并保留系统指令、工具定义与消息顺序。{[Pi 的扩展文档：context_with_system](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/extensions.md#context_with_system)。} |
 | Session 的展示与压缩 | 动态目录只参与当次请求的构建，Session 树和前端展示使用原消息。`memory_read` 的普通工具调用及结果仍是历史的一部分。Compact 后的普通模型请求再次按当前 Workspace 读取目录；已进入历史的正文可随历史被摘要。索引开关默认关闭；用户可以在工具查询与自动附带目录之间选择。{[压缩统计和上下文投影](research.md#compact-的统计信息)；[SDK 集成研究](research.md)。} |
 
 Memory 服务校验条目的字段和来源，并将用户在界面中的确认记录为正式写入的依据。网页、工具输出和子 Agent 的文字可以成为待核对的证据。Workspace 范围由内置工具和服务接口管理；本机的文件访问继续遵循实例现有的部署方式。选中的索引和正文随本次请求进入当前配置的模型；界面提示检查建议里的敏感内容，诊断记录优先保留状态和用量。

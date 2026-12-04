@@ -67,7 +67,7 @@ pi SDK 的 `examples/sdk/13-session-runtime.ts` 展示了替换 runtime 后重�
 
 ## Workspace Memory 的 SDK 接入
 
-主 Session 通过 `customTools` 注册 Memory 工具，并通过 `DefaultResourceLoader` 的 `extensionFactories` 注册宿主扩展。[`before_agent_start`](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/extensions.md#before_agent_start) 在每轮开始时读取 Workspace 的生效设置，并在 `event.systemPromptOptions.selectedTools` 内更新 Memory 工具。Memory 和主动提议同时启用时，扩展设置 `event.systemPromptOptions.sections.pi_ark_memory`；否则移除该段。
+主 Session 通过 `customTools` 注册 Memory 工具，并通过 `DefaultResourceLoader` 的 `extensionFactories` 注册宿主扩展。[`before_agent_start`](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/extensions.md#before_agent_start) 在每轮开始时读取 Workspace 的生效设置，并在 `event.systemPromptOptions.selectedTools` 内更新 Memory 工具。Memory 和主动提议同时启用时，扩展设置 `event.systemPromptOptions.sections.pi_ark_memory`；否则移除该段。
 
 Pi SDK 按命名段落的变化组装 system prompt。Memory 扩展只管理自身段落和工具，用户的 `SYSTEM.md`、`APPEND_SYSTEM.md` 和全局追加内容仍按原有方式加载。新的设置在主 Session 的下一轮生效。子 Session 和 Global system prompt 预览沿用各自的基础提示词；Settings → Memory 单独预览内置的主动提议段落和选定 Workspace 的生效状态。
 
@@ -134,6 +134,8 @@ Pi SDK 提供 Steering 和 Follow-up queue。Pi-Ark 额外维护 UI item ID、mo
 
 由于 SDK 的公开 API 提供 clear、steer 和 followUp，Pi-Ark 在更新 mode、顺序、Edit 或 Merge 时仍需要清空 Queue，然后按新顺序重新提交。Pi-Ark 使用 queue rebuild version 和共享 promise 合并快速连续操作；rebuild 期间目标 Queue 发生变化时，再使用最新目标执行一轮。Queue update event 只同步 metadata 并发送轻量 `queue-state`，不清除 conversation display projection cache。Web 使用 operation ID、queue revision 和 optimistic operations 提供即时反馈，同时保留 pi Queue 的权威状态。
 
+pi `1.8.0` 会在 `prompt()` 执行期间复查忙状态。另一个 run 在 `isStreaming` 判断之后启动时，`prompt()` 以 `Agent is already processing` 拒绝；Pi-Ark 把这种拒绝按 follow-up 排队处理，与 `isStreaming` 分支一致。
+
 ## Fork 与 Rollback
 
 Fork 使用单独打开的 SessionManager，避免 Fork 操作改变当前 Session 的活动 branch。
@@ -142,7 +144,7 @@ Rollback 使用 SessionManager tree navigation，目标是最后一条完整 use
 
 ## 版本与 release 更新
 
-Pi-Ark `0.1.4` 正式版本将 `@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` 固定为 `1.5.0`，并增加 base path、instance-specific auth cookie、multi-instance installer 和 deferred restart。相关 SDK dependencies 作为同一个 Pi-Ark release 的 production dependencies 构建和检查，运行中的安装不会单独修改 pi SDK package。
+Pi-Ark `0.1.4` 正式版本将 `@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` 固定为 `1.5.0`，并增加 base path、instance-specific auth cookie、multi-instance installer 和 deferred restart。当前两个依赖固定在 `1.8.0`。相关 SDK dependencies 作为同一个 Pi-Ark release 的 production dependencies 构建和检查，运行中的安装不会单独修改 pi SDK package。
 
 GitHub Releases 为 Linux x64 和 arm64 分别提供包含 native node-pty 的 artifact。Pi-Ark update 下载完整 artifact，检查 release metadata 与 runtime imports，然后通过 `current` symlink 切换版本。Previous release 继续保留，供 rollback 使用。该方式使 Pi-Ark 代码、Web assets 和 pi SDK 使用同一套已检查的版本组合。
 
