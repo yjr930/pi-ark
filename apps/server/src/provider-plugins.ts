@@ -6,6 +6,7 @@ import { piArkAgentDir } from "./config.js";
 
 export const providerPluginDir = join(piArkAgentDir, "provider-plugins");
 export const providerInstanceStatePath = join(piArkAgentDir, "provider-instances.json");
+export const providerModelCachePath = join(piArkAgentDir, "provider-model-cache.json");
 const providerPluginMarkerPath = join(piArkAgentDir, ".pi-ark-provider-plugins.json");
 
 export const PROVIDER_PLUGIN_APIS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
@@ -87,6 +88,13 @@ export interface ProviderInstanceState {
 export interface ProviderModelCache {
   signature: string;
   models: ProviderModelConfig[];
+  fetchedAt?: number;
+}
+
+/** Last catalog each provider instance discovered over the network, so model lists survive a restart. */
+export interface ProviderModelCacheFile {
+  version: 1;
+  instances: Record<string, { signature: string; models: ProviderModelConfig[]; fetchedAt: number }>;
 }
 
 interface RightApiPublicModel {
@@ -400,6 +408,37 @@ export function saveProviderInstances(state: ProviderInstanceState): Promise<voi
   return task;
 }
 
+export async function loadProviderModelCache(): Promise<ProviderModelCacheFile> {
+  const empty: ProviderModelCacheFile = { version: 1, instances: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(providerModelCachePath, "utf8"));
+  } catch {
+    return empty;
+  }
+  if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.instances)) return empty;
+  const instances: ProviderModelCacheFile["instances"] = {};
+  for (const [id, entry] of Object.entries(parsed.instances)) {
+    if (!isRecord(entry) || typeof entry.signature !== "string" || !Array.isArray(entry.models)) continue;
+    const models = entry.models.filter((model): model is ProviderModelConfig => isRecord(model) && typeof model.id === "string" && typeof model.api === "string" && typeof model.baseUrl === "string");
+    if (models.length === 0) continue;
+    instances[id] = { signature: entry.signature, models, fetchedAt: typeof entry.fetchedAt === "number" ? entry.fetchedAt : 0 };
+  }
+  return { version: 1, instances };
+}
+
+let providerModelCacheWrite: Promise<void> = Promise.resolve();
+
+export function saveProviderModelCache(file: ProviderModelCacheFile): Promise<void> {
+  const task = providerModelCacheWrite.catch(() => undefined).then(async () => {
+    const temporary = `${providerModelCachePath}.${process.pid}.tmp`;
+    await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+    await rename(temporary, providerModelCachePath);
+  });
+  providerModelCacheWrite = task.then(() => undefined, () => undefined);
+  return task;
+}
+
 function slugify(value: string): string {
   return value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "provider";
 }
@@ -438,16 +477,18 @@ export async function listProviderPlugins(): Promise<ProviderPluginsResponse> {
   };
 }
 
-export function createProviderPluginConfig(plugin: ProviderPlugin, instance: ProviderInstance, cache: ProviderModelCache): ProviderConfig {
+export function createProviderPluginConfig(plugin: ProviderPlugin, instance: ProviderInstance, cache: ProviderModelCache, onModels?: (models: ProviderModelConfig[]) => void): ProviderConfig {
   return {
     name: instance.name,
     baseUrl: plugin.baseUrl,
     api: plugin.api,
-    models: [],
+    models: cache.models,
     async refreshModels({ credential, signal, allowNetwork }) {
       if (!allowNetwork) return cache.models;
       const apiKey = credential?.type === "api_key" ? credential.key : credential?.type === "oauth" ? credential.access : undefined;
       cache.models = await discoverProviderModels(plugin, apiKey, signal);
+      cache.fetchedAt = Date.now();
+      onModels?.(cache.models);
       return cache.models;
     },
   };

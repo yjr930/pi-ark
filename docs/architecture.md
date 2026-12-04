@@ -79,7 +79,7 @@ docs/               产品、架构、使用和集成文档
 | Skills | `apps/server/src/skills.ts` | skill 来源扫描、同名冲突、停用过滤、选择保存和空闲 Session 重载 |
 | MCP | `apps/server/src/mcp.ts` | `mcp.json` 初始化、server 列表（含工作区 `.pi/mcp.json`）、启用状态、浏览器运行时状态与安装 |
 | Extensions | `apps/server/src/extensions.ts` | 内置与用户扩展目录扫描、加载结果与诊断、扩展工具名收集和空闲 Session 重载 |
-| Provider plugins | `apps/server/src/provider-plugins.ts` | Provider 插件文件扫描与校验、实例存储、Provider 配置生成、模型发现与协议映射 |
+| Provider plugins | `apps/server/src/provider-plugins.ts` | Provider 插件文件扫描与校验、实例存储、模型目录缓存、Provider 配置生成、模型发现与协议映射 |
 | Internal links | `apps/server/src/internal-links.ts` | Web 与 Server 共用的 Workspace、Session 和 Message 内部链接解析与生成 |
 | Session display | `apps/server/src/session-display.ts` | 完整活动分支的 display projection、短 Message ID、Compact 统计和旧数字目标的定位 |
 | Compact statistics | `apps/server/src/compaction-stats.ts` | 按压缩时的 projection 估算上下文组成，并关联压缩耗时 |
@@ -515,7 +515,7 @@ Pi-Ark 默认使用 `PI_ARK_HOME/pi-agent`。`PI_ARK_AGENT_DIR` 可以覆盖该�
 
 ### Global settings
 
-SettingsService 使用 pi 的 SettingsManager 和 ModelRuntime。`SettingsService.create()` 调用 `reloadProviderPlugins()`，读取 `PI_ARK_AGENT_DIR/provider-plugins` 下的 Provider 插件与 `provider-instances.json`，对每个有效实例调用 `ModelRuntime.registerProvider(instance.id, createProviderPluginConfig(...))`。实例 id 来自用户输入的渠道名 slug，实例名称作为 Provider 显示名，API key 保存在 `auth.json`。插件缺失或配置无效的实例不注册，诊断保存在 SettingsService 并显示在 Add custom provider 对话框。Provider 实例进入 Provider 列表、模型偏好、Session 模型接口和模型校验。`POST /api/settings/provider-plugins/reload` 重新读取插件与实例并重新注册，随后重载空闲 Session。
+SettingsService 使用 pi 的 SettingsManager 和 ModelRuntime。`SettingsService.create()` 调用 `reloadProviderPlugins()`，读取 `PI_ARK_AGENT_DIR/provider-plugins` 下的 Provider 插件与 `provider-instances.json`，对每个有效实例调用 `ModelRuntime.registerProvider(instance.id, createProviderPluginConfig(...))`。实例 id 来自用户输入的渠道名 slug，实例名称作为 Provider 显示名，API key 保存在 `auth.json`。插件缺失或配置无效的实例不注册，诊断保存在 SettingsService 并显示在 Add custom provider 对话框。注册后立即用保存的模型目录回填各实例的模型列表，再在后台请求一次实例目录，因此重启后模型菜单直接可用。Provider 实例进入 Provider 列表、模型偏好、Session 模型接口和模型校验。`POST /api/settings/provider-plugins/reload` 重新读取插件与实例并重新注册，随后重载空闲 Session。
 
 AgentSession 通过 `createAgentSession({ modelRuntime: settings.modelRuntime })` 共用这个 ModelRuntime，Provider 注册、credential 与模型快照在 Settings 和所有 Session 之间一致。`cache-retention.ts` 给 runtime 的 `streamSimple` 附加 `cacheRetention` 请求选项：Session 有覆盖时使用覆盖值，否则使用 `preferences.cacheRetention`；请求已经带值时保持原值，compaction 因此继续发送 `none`。默认值同时写入服务进程的 `PI_CACHE_RETENTION`，pi 的 cache warmer 按这个值计算续期时刻。`createGlobalSettingsManager()` 在 settings 文件没有 `cacheWarming` 时设为 `streaming`：pi `1.5.1` 把默认值改为 `idle`，会在回答结束后继续为 prompt cache 保温 30 分钟；Pi-Ark 保持升级前的 streaming 行为，settings 文件显式指定模式时按文件值。Session 覆盖保存在 `<workspace>/.pi-ark/sessions-meta.json` 的 `cacheRetention` 字段，打开 Session 时载入内存，删除 Session 时清除；fork 复制来源 Session 的覆盖。
 
@@ -532,9 +532,9 @@ API key 通过 `ModelRuntime.login(provider, "api_key", interaction)` 写入。�
 
 模型 checkbox 使用 `SettingsManager.getEnabledModels()/setEnabledModels()`。SettingsService 通过 pi 的 `resolveModelScopeWithDiagnostics()` 解析 exact reference、glob 和 thinking suffix；Session model API、模型切换校验和新 Session 创建使用同一 scope。全部当前可用模型均勾选时，Pi-Ark 将 `enabledModels` 保存为 `undefined`，沿用 pi 的“全部可用模型”语义。模型偏好保存要求至少一个当前可用模型，并要求 default 属于已勾选模型。
 
-Settings 的 Refresh models 调用 `SettingsService.refreshModels()`，后者对同一个 `ModelRuntime` 执行 `refresh({ allowNetwork, force: true, signal })`：重新读取 `models.json`、重建 Provider 组合，并对带 `refreshModels` 的 Provider 执行其回调。pi 自带 Provider 的 `refreshModels` 在未设置 `PI_OFFLINE` 时请求 pi.dev 目录并把快照写入 `models-store.json`；Provider 插件实例的 `refreshModels` 按插件配置请求模型列表，Right Code 请求 `https://rightapi.io/v1/models`，并读取 `https://rightapi.io/models/public` 补充价格、上下文窗口与协议。刷新在服务进程内更新 model snapshot，页面、新 Session 和已有 Session 的模型菜单直接使用新清单，不需要重启服务。单个 Provider 的目录请求失败时保留之前的快照，接口把失败的 Provider 和错误信息返回页面。可用模型在此次刷新前后新增的 reference 作为 `added` 返回，页面据此提示新增数量。插件模型按 `protocols` 正则映射到 Responses、Messages、Gemini 或 Completions，每个模型可以覆盖 Provider 的 `api` 与 `baseUrl`。
+Settings 的 Refresh models 调用 `SettingsService.refreshModels()`，后者对同一个 `ModelRuntime` 执行 `refresh({ allowNetwork, force: true, signal })`：重新读取 `models.json`、重建 Provider 组合，并对带 `refreshModels` 的 Provider 执行其回调。pi 自带 Provider 的 `refreshModels` 在未设置 `PI_OFFLINE` 时请求 pi.dev 目录并把快照写入 `models-store.json`；Provider 插件实例的 `refreshModels` 按插件配置请求模型列表，Right Code 请求 `https://rightapi.io/v1/models`，并读取 `https://rightapi.io/models/public` 补充价格、上下文窗口与协议。插件实例的发现结果同时写入 `PI_ARK_AGENT_DIR/provider-model-cache.json`，服务重启或注册新实例后先用这份目录，不需要重新请求中转站。刷新在服务进程内更新 model snapshot，页面、新 Session 和已有 Session 的模型菜单直接使用新清单，不需要重启服务。单个 Provider 的目录请求失败时保留之前的快照，接口把失败的 Provider 和错误信息返回页面。可用模型在此次刷新前后新增的 reference 作为 `added` 返回，页面据此提示新增数量。插件模型按 `protocols` 正则映射到 Responses、Messages、Gemini 或 Completions，每个模型可以覆盖 Provider 的 `api` 与 `baseUrl`。
 
-断开 Provider 后，SettingsService 从断开前的已勾选模型中保留仍可用的模型。没有剩余已勾选模型且还有其他可用模型时，SettingsService 选择第一个可用模型，并同步 default 与 thinking level。
+断开 Provider 后，SettingsService 从断开前的已勾选模型中保留仍可用的模型，并保留保存的启用规则里其他 Provider 的条目。没有剩余已勾选模型且还有其他可用模型时，SettingsService 选择第一个可用模型，并同步 default 与 thinking level。
 
 ### Terminal 设置
 
@@ -607,9 +607,11 @@ Settings 的 MCP 类别分两阶段读取：先调用 `/api/mcp/configured` 渲�
 
 插件字段包括 `version`、`name`、`description`、`baseUrl`、`api`、`models`、`protocols`、`defaultProtocol` 与 `modelDefaults`。`models.url` 提供 OpenAI 格式模型列表，`models.auth` 依次尝试 `bearer`、`x-api-key`、`x-goog-api-key` 或 `none`；`models.metadataUrl` 与 `metadataFormat: "rightcode-public"` 提供价格与支持的协议，公共目录的 `tiers` 是价格分档，`max_context_length` 是长上下文加价的分界点；`models.fallbackToMetadata` 在模型列表不可用时使用公共目录的 chat 模型名称。模型参数的取值顺序是：先按模型 id 从 Pi 的模型目录 `https://pi.dev/api/models/providers/<provider>` 取 `contextWindow`、`maxTokens` 与 `thinkingLevelMap`，目录请求覆盖 anthropic、openai、openai-codex、google、xai 与 deepseek，结果在进程内缓存 10 分钟，`PI_OFFLINE` 环境下跳过；id 未直接命中时依次去掉 `-high`、`-low`、`-medium`、`-xhigh`、`-tiered` 与八位日期后缀再查。Gemini 原生协议只接受 `minimal`、`low`、`medium`、`high` 四档，目录里的 `xhigh` 与 `max` 在这类模型上按不支持处理。目录没有命中时使用公共目录 `tiers` 的长度，再没有时用 `modelDefaults` 的正则规则与默认值。`protocols` 用模型 id 正则选择 `api` 与 `baseUrl`，`defaultProtocol` 处理未匹配模型；`modelDefaults` 提供 reasoning、上下文窗口、最大输出与输入类型，并支持按正则覆盖上下文窗口与最大输出。`compat` 与 `compatRules` 写入模型的 pi API 兼容字段；Right Code 为 Claude 5、Opus 4.7 与 Opus 4.8 设置 `forceAdaptiveThinking: true`，缺少该设置时 Opus 5.5 会返回 `requires adaptive thinking` 400。插件配置校验失败时保留文件并返回诊断，不注册使用该插件的实例。
 
-Provider 实例保存在 `PI_ARK_AGENT_DIR/provider-instances.json`，字段为 `id`、`name` 与 `plugin`。实例 id 由用户输入的名称生成小写 slug，冲突时追加数字后缀；`name` 是渠道名，作为 Provider 显示名。API key 通过 `ModelRuntime.login(instance.id, "api_key")` 写入 `auth.json`。`SettingsService.createProviderInstance()` 注册 Provider、保存 credential 与实例文件；`deleteProviderInstance()` 删除 credential、注销 Provider、移除实例记录，并从已勾选模型与 default 中清理该 Provider。两个接口都会重载空闲 Session。
+Provider 实例保存在 `PI_ARK_AGENT_DIR/provider-instances.json`，字段为 `id`、`name` 与 `plugin`。实例 id 由用户输入的名称生成小写 slug，冲突时追加数字后缀；`name` 是渠道名，作为 Provider 显示名。API key 通过 `ModelRuntime.login(instance.id, "api_key")` 写入 `auth.json`。`SettingsService.createProviderInstance()` 注册 Provider、保存 credential 与实例文件，随即请求一次该实例的模型目录，返回时模型已可用；`deleteProviderInstance()` 删除 credential、注销 Provider、移除实例记录，并从已勾选模型与 default 中清理该 Provider。两个接口都会重载空闲 Session。
 
-`SettingsService.reloadProviderPlugins()` 读取插件与实例，注销旧实例 Provider 后重新注册；`ProviderModelCache` 以插件配置与实例的签名作为键，插件未变化时保留上次发现的模型，插件变化时清空缓存，之后需要 Refresh models。`createProviderPluginsExtension()` 在每个 Session 的 `extensionFactories` 中读取插件与实例并调用 `pi.registerProvider()`，保证 Session 的模型运行时拥有相同 Provider。
+Provider 实例的模型目录保存在 `PI_ARK_AGENT_DIR/provider-model-cache.json`，每个实例记录 `signature`、`models` 与 `fetchedAt`。`signature` 由插件配置与实例组成，变化时丢弃对应目录。删除实例时该条目一并移除。
+
+`SettingsService.reloadProviderPlugins()` 读取插件与实例，注销旧实例 Provider 后重新注册；`ProviderModelCache` 先用本次进程内的缓存，其次用 `provider-model-cache.json` 中签名一致的内容，插件变化时清空缓存。注册完成后再执行一次不联网的刷新，把缓存目录发布到模型快照，因此 Provider 注册、插件重载和实例删除后立即请求模型列表也能拿到完整清单。`createProviderPluginsExtension()` 在每个 Session 的 `extensionFactories` 中读取插件与实例并调用 `pi.registerProvider()`，保证 Session 的模型运行时拥有相同 Provider。
 
 Settings 的 Models & providers 区域提供 Add custom provider、Reload provider plugins、Provider 状态行的 Disconnect 与 Delete provider。添加对话框列出 `GET /api/settings/provider-plugins` 返回的有效插件，提交 `pluginId`、Provider 名称与 API key 到 `POST /api/settings/provider-instances`。删除调用 `DELETE /api/settings/provider-instances/:providerId`。Provider 类型插件通过文件安装与卸载，由 `provider-plugins` skill 指导 Agent 操作；Extensions 页面只管理 pi extension 工具，不显示 Provider 插件。
 
@@ -696,6 +698,7 @@ Instance-aware CLI 的 `rollback` command 对调 `current` 与 `previous`，写�
 | `PI_ARK_AGENT_DIR/extensions` | 用户扩展文件与扩展目录；Server 启动时创建，Session 创建时加载 |
 | `PI_ARK_AGENT_DIR/provider-plugins/` | Provider 插件 JSON；首次初始化写入 `rightcode.json`，用户可编辑或移走卸载 |
 | `PI_ARK_AGENT_DIR/provider-instances.json` | Provider 实例记录（`id`、`name`、`plugin`） |
+| `PI_ARK_AGENT_DIR/provider-model-cache.json` | Provider 实例最近一次发现的模型目录（`signature`、`models`、`fetchedAt`） |
 | `PI_ARK_AGENT_DIR/skills/` | Global user skills |
 | `PI_ARK_AGENT_DIR/models.json` | Custom provider/model config |
 | `PI_ARK_AGENT_DIR/SYSTEM.md` | 可选 Global replacement prompt |

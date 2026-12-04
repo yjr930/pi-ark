@@ -78,9 +78,9 @@ Provider 插件是 Pi-Ark 自己的 JSON 文件，不使用 pi extension。每�
 
 `models.url` 返回 OpenAI 格式的模型列表；`models.auth` 支持 `bearer`、`x-api-key`、`x-goog-api-key` 与 `none`，可以是数组并按顺序尝试。`models.metadataUrl` 与 `metadataFormat: "rightcode-public"` 用于补充价格与支持的协议，公共目录的 `tiers` 是价格分档，`max_context_length` 是长上下文加价的分界点。模型参数的取值顺序是：先按模型 id 从 Pi 的模型目录取上下文窗口、最大输出与思考档位，目录覆盖 anthropic、openai、openai-codex、google、xai 与 deepseek 的模型，id 匹配时依次去掉 `-high`、`-low`、`-medium`、`-xhigh`、`-tiered` 与八位日期后缀，Gemini 原生协议只接受 `minimal`、`low`、`medium`、`high` 四档，目录里的 `xhigh` 与 `max` 在这类模型上按不支持处理；目录没有命中时使用公共目录 `tiers` 的长度；再没有时使用 `modelDefaults` 的正则规则与默认值。`PI_OFFLINE` 环境下跳过目录请求。`protocols` 用模型 id 正则选择 `api` 与 `baseUrl`，`defaultProtocol` 用于没有匹配的模型。`modelDefaults` 提供 reasoning、上下文窗口、最大输出与输入类型，并支持按正则覆盖上下文窗口与最大输出；`compat` 与 `compatRules` 提供 pi API 兼容字段，Right Code 对 Claude 5、Opus 4.7 与 Opus 4.8 设置 `forceAdaptiveThinking: true`，使 Opus 5.5 使用 adaptive thinking。
 
-Provider 实例是插件的使用记录，保存在 `PI_ARK_AGENT_DIR/provider-instances.json`，字段为 `id`、`name` 与 `plugin`。实例 id 由用户输入的 Provider name 生成小写 slug，冲突时追加数字后缀；`name` 是渠道名，作为 Provider 显示名。API key 由 pi credential store 保存到 `auth.json`，Provider id 是实例 id。
+Provider 实例是插件的使用记录，保存在 `PI_ARK_AGENT_DIR/provider-instances.json`，字段为 `id`、`name` 与 `plugin`。实例 id 由用户输入的 Provider name 生成小写 slug，冲突时追加数字后缀；`name` 是渠道名，作为 Provider 显示名。API key 由 pi credential store 保存到 `auth.json`，Provider id 是实例 id。每个实例最近一次发现的模型目录写在 `PI_ARK_AGENT_DIR/provider-model-cache.json`，重启后先用这份目录，再在后台请求一次中转站更新。
 
-SettingsService 启动时读取插件与实例，对每个有效实例调用 `ModelRuntime.registerProvider()`，Provider 配置的 `refreshModels` 使用实例保存的 credential 调用插件的模型发现逻辑。失败或插件缺失的实例不注册，错误进入 Provider 插件诊断。`createResourceLoader()` 挂载 `createProviderPluginsExtension()`，新 Session 读取插件与实例并注册同样的 Provider；修改插件或实例后，`/reload` 或新 Session 生效。
+SettingsService 启动时读取插件、实例与保存的模型目录，对每个有效实例调用 `ModelRuntime.registerProvider()`，Provider 配置的 `refreshModels` 使用实例保存的 credential 调用插件的模型发现逻辑。失败或插件缺失的实例不注册，错误进入 Provider 插件诊断。`createResourceLoader()` 挂载 `createProviderPluginsExtension()`，新 Session 读取插件与实例并注册同样的 Provider；修改插件或实例后，`/reload` 或新 Session 生效。
 
 `provider-plugins` skill 记录插件目录、JSON 格式、Right Code 默认插件、安装与卸载步骤、Provider 实例创建与维护方式。`ensureProviderPluginState()` 只在首次初始化时写入 `rightcode.json` 与空实例文件；之后删除插件文件不会自动恢复。
 
@@ -97,6 +97,7 @@ $PI_ARK_AGENT_DIR/skills/<skill-name>/SKILL.md       # User Global
 ~/.agents/skills/<skill-name>/SKILL.md               # 兼容位置，Pi 自身读取
 $PI_ARK_AGENT_DIR/provider-plugins/<plugin-id>.json  # Provider 类型插件
 $PI_ARK_AGENT_DIR/provider-instances.json            # Provider 实例记录
+$PI_ARK_AGENT_DIR/provider-model-cache.json          # Provider 实例的模型目录缓存
 ```
 
 - `scripts/build-release.mjs` 在打包时把源码根目录的 `skills/` 复制到安装包，并随安装进入安装根目录。
@@ -136,7 +137,7 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 | `skills.ts` | `SkillService` 扫描全部 skill 来源、处理同名冲突、应用停用清单、保存选择并重新加载空闲 Session |
 | `mcp.ts` | `McpService` 初始化 `mcp.json`、读取 `pi mcp list --json`（含工作区 `.pi/mcp.json`）、保存启用状态、检查并安装浏览器运行时 |
 | `extensions.ts` | `ExtensionService` 扫描用户扩展、读取加载结果与诊断、收集扩展工具名并重载空闲 Session |
-| `provider-plugins.ts` | Provider 插件文件扫描与校验、实例存储、Provider 注册、模型发现与协议映射 |
+| `provider-plugins.ts` | Provider 插件文件扫描与校验、实例存储、模型目录缓存、Provider 注册、模型发现与协议映射 |
 | `config.ts` | `SkillSelection` 的归一化、校验、读取与原子保存；启动时创建扩展目录 |
 | `index.ts` | 创建 `SkillService`、`McpService` 与 Provider 插件实例端点；启动时初始化 Provider 插件目录与实例文件 |
 

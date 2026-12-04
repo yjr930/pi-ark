@@ -6,7 +6,7 @@ import { validateSessionAutomationSettings, type SessionAutomationSettings } fro
 import { resolveModelPreset, resolveModelPresetTier, validateModelPresetSettings, type ModelPreset, type ModelPresetSettings, type ModelPresetTier, type PresetThinkingLevel } from "./model-presets.js";
 import { applyCacheRetention, cacheRetention } from "./cache-retention.js";
 import type { AuthFlowInteraction } from "./auth-flows.js";
-import { createProviderPluginConfig, loadProviderInstances, loadProviderPlugins, providerInstanceStatePath, providerPluginDir, providerPluginSignature, saveProviderInstances, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
+import { createProviderPluginConfig, loadProviderInstances, loadProviderModelCache, loadProviderPlugins, providerInstanceStatePath, providerPluginDir, providerPluginSignature, saveProviderInstances, saveProviderModelCache, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderModelCacheFile, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
 
 export interface GlobalAgentDefaultsInput {
   steeringMode: "all" | "one-at-a-time";
@@ -64,6 +64,8 @@ export class SettingsService {
     cacheRetention.setDefault((await loadConfig()).preferences.cacheRetention);
     const service = new SettingsService(manager, models);
     await service.reloadProviderPlugins();
+    // The saved catalogs are already in place, so the freshness request runs without holding up the server.
+    void service.refreshProviderCatalogs([...service.providerInstanceIds]).catch(() => undefined);
     return service;
   }
 
@@ -75,6 +77,7 @@ export class SettingsService {
   async reloadProviderPlugins(): Promise<void> {
     const catalog = await loadProviderPlugins();
     const instanceState = await loadProviderInstances();
+    const stored = await loadProviderModelCache();
     this.providerPlugins = catalog.plugins;
     this.providerInstances = instanceState.state.instances;
     this.providerPluginDiagnostics = [...catalog.errors, ...instanceState.errors];
@@ -82,6 +85,7 @@ export class SettingsService {
     for (const providerId of this.providerInstanceIds) this.models.unregisterProvider(providerId);
     this.providerInstanceIds.clear();
     const nextCaches = new Map<string, ProviderModelCache>();
+    const registrations: Array<{ instance: ProviderInstance; plugin: ProviderPlugin; cache: ProviderModelCache }> = [];
     for (const instance of this.providerInstances) {
       const plugin = plugins.get(instance.plugin);
       if (!plugin) {
@@ -90,16 +94,47 @@ export class SettingsService {
       }
       const signature = providerPluginSignature(plugin, instance);
       const previous = this.providerModelCaches.get(instance.id);
-      const cache = previous?.signature === signature ? previous : { signature, models: [] };
+      const restored = stored.instances[instance.id];
+      const cache: ProviderModelCache = previous?.signature === signature
+        ? previous
+        : restored?.signature === signature
+          ? { signature, models: restored.models, fetchedAt: restored.fetchedAt }
+          : { signature, models: [] };
       nextCaches.set(instance.id, cache);
+      registrations.push({ instance, plugin, cache });
+    }
+    this.providerModelCaches = nextCaches;
+    for (const { instance, plugin, cache } of registrations) {
       try {
-        this.models.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, cache));
+        this.models.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, cache, () => this.persistProviderModelCache()));
         this.providerInstanceIds.add(instance.id);
       } catch (error) {
         this.providerPluginDiagnostics.push({ path: plugin.path, message: error instanceof Error ? error.message : String(error) });
       }
     }
-    this.providerModelCaches = nextCaches;
+    this.persistProviderModelCache();
+    await this.applyProviderModelCaches();
+  }
+
+  /** Restores the registered instance catalogs so model lists are complete before the first network request. */
+  private async applyProviderModelCaches(): Promise<void> {
+    if (this.providerInstanceIds.size === 0) return;
+    await this.models.refresh({ allowNetwork: false, providers: [...this.providerInstanceIds] });
+  }
+
+  private persistProviderModelCache(): void {
+    const instances: ProviderModelCacheFile["instances"] = {};
+    for (const [id, cache] of this.providerModelCaches) {
+      if (cache.models.length === 0) continue;
+      instances[id] = { signature: cache.signature, models: cache.models, fetchedAt: cache.fetchedAt ?? Date.now() };
+    }
+    void saveProviderModelCache({ version: 1, instances });
+  }
+
+  /** Fetches the catalogs of the given instances so their models appear without a manual refresh. */
+  private async refreshProviderCatalogs(providerIds: string[]): Promise<void> {
+    if (providerIds.length === 0 || process.env.PI_OFFLINE !== undefined) return;
+    await this.models.refresh({ allowNetwork: true, force: true, providers: providerIds, signal: AbortSignal.timeout(MODEL_REFRESH_TIMEOUT_MS) });
   }
 
   async getProviderPlugins(): Promise<ProviderPluginsResponse> {
@@ -127,7 +162,7 @@ export class SettingsService {
     const instance: ProviderInstance = { id, name, plugin: plugin.id };
     const signature = providerPluginSignature(plugin, instance);
     const cache: ProviderModelCache = { signature, models: [] };
-    this.models.registerProvider(id, createProviderPluginConfig(plugin, instance, cache));
+    this.models.registerProvider(id, createProviderPluginConfig(plugin, instance, cache, () => this.persistProviderModelCache()));
     try {
       if (apiKey) await this.models.login(id, "api_key", {
         prompt: async (prompt) => {
@@ -146,6 +181,7 @@ export class SettingsService {
     this.providerInstances = [...this.providerInstances, instance];
     this.providerInstanceIds.add(id);
     this.providerModelCaches.set(id, cache);
+    await this.refreshProviderCatalogs([id]);
     return { providerId: id, global: await this.getGlobal(), preferences: await this.getModelPreferences() };
   }
 
@@ -153,19 +189,22 @@ export class SettingsService {
     const instance = this.providerInstances.find((candidate) => candidate.id === providerId);
     if (!instance) throw Object.assign(new Error("Provider instance not found"), { statusCode: 404 });
     const preferences = await this.getModelPreferences();
-    const selectedReferences = new Set(preferences.models.filter((model) => model.enabled).map((model) => `${model.provider}/${model.id}`));
+    const enabledReferences = new Set(preferences.models.filter((model) => model.enabled).map((model) => `${model.provider}/${model.id}`));
+    const keptPatterns = (this.manager.getEnabledModels() ?? []).filter((pattern) => !patternTargetsProvider(pattern, providerId));
     await this.models.logout(providerId).catch(() => undefined);
     this.models.unregisterProvider(providerId);
     this.providerInstanceIds.delete(providerId);
     this.providerModelCaches.delete(providerId);
     this.providerInstances = this.providerInstances.filter((candidate) => candidate.id !== providerId);
     await saveProviderInstances({ version: 1, instances: this.providerInstances });
+    this.persistProviderModelCache();
     const remaining = this.models.getAvailableSnapshot();
-    const enabled = remaining.filter((model) => selectedReferences.has(`${model.provider}/${model.id}`));
+    const enabled = remaining.filter((model) => enabledReferences.has(`${model.provider}/${model.id}`));
     const selected = enabled.length > 0 ? enabled : remaining.slice(0, 1);
     if (selected.length > 0) {
       const configured = selected.find((model) => model.provider === preferences.defaultProvider && model.id === preferences.defaultModel) || selected[0];
-      this.manager.setEnabledModels(selected.length === remaining.length ? undefined : selected.map((model) => `${model.provider}/${model.id}`));
+      const stored = enabled.length > 0 && keptPatterns.length > 0 ? keptPatterns : selected.map((model) => `${model.provider}/${model.id}`);
+      this.manager.setEnabledModels(enabled.length === remaining.length ? undefined : stored);
       this.manager.setDefaultModelAndProvider(configured.provider, configured.id);
       this.manager.setDefaultThinkingLevel(clampThinkingLevel(configured, preferences.thinkingLevel));
       await this.manager.flush();
@@ -350,14 +389,16 @@ export class SettingsService {
     if (!this.models.getProvider(providerId)) throw Object.assign(new Error("Unknown provider"), { statusCode: 400 });
     if (this.models.getProviderAuthStatus(providerId).source !== "stored") throw Object.assign(new Error("This provider does not use a saved credential"), { statusCode: 400 });
     const preferences = await this.getModelPreferences();
-    const selectedReferences = new Set(preferences.models.filter((model) => model.enabled).map((model) => `${model.provider}/${model.id}`));
+    const enabledReferences = new Set(preferences.models.filter((model) => model.enabled).map((model) => `${model.provider}/${model.id}`));
+    const keptPatterns = (this.manager.getEnabledModels() ?? []).filter((pattern) => !patternTargetsProvider(pattern, providerId));
     await this.models.logout(providerId);
     const remaining = this.models.getAvailableSnapshot();
-    const enabled = remaining.filter((model) => selectedReferences.has(`${model.provider}/${model.id}`));
+    const enabled = remaining.filter((model) => enabledReferences.has(`${model.provider}/${model.id}`));
     const selected = enabled.length > 0 ? enabled : remaining.slice(0, 1);
     if (selected.length > 0) {
       const configured = selected.find((model) => model.provider === preferences.defaultProvider && model.id === preferences.defaultModel) || selected[0];
-      this.manager.setEnabledModels(selected.length === remaining.length ? undefined : selected.map((model) => `${model.provider}/${model.id}`));
+      const stored = enabled.length > 0 && keptPatterns.length > 0 ? keptPatterns : selected.map((model) => `${model.provider}/${model.id}`);
+      this.manager.setEnabledModels(enabled.length === remaining.length ? undefined : stored);
       this.manager.setDefaultModelAndProvider(configured.provider, configured.id);
       this.manager.setDefaultThinkingLevel(clampThinkingLevel(configured, preferences.thinkingLevel));
       await this.manager.flush();
@@ -427,4 +468,10 @@ export class SettingsService {
     if (errors.length) throw new Error(errors.map(({ error }) => error.message).join("; "));
     return this.getGlobal();
   }
+}
+
+/** True when a saved model reference can only match models of the given provider. */
+function patternTargetsProvider(pattern: string, providerId: string): boolean {
+  const reference = pattern.split(":")[0];
+  return reference === providerId || reference.startsWith(`${providerId}/`);
 }

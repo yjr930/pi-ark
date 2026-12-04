@@ -164,6 +164,24 @@ try {
   assert.deepEqual(mockModels.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
   assert.equal(mockModels.find((model) => model.id === "gpt-6-sol")?.providerName, "Mock Relay");
 
+  const cachePath = join(agentDir, "provider-model-cache.json");
+  let modelCache: { instances: Record<string, { models: Array<{ id: string }> }> } | undefined;
+  for (let attempt = 0; attempt < 40 && !modelCache; attempt += 1) {
+    try {
+      const parsed = JSON.parse(await readFile(cachePath, "utf8")) as NonNullable<typeof modelCache>;
+      if (parsed.instances[created.providerId]) modelCache = parsed;
+    } catch {
+      await new Promise((resolveTimer) => setTimeout(resolveTimer, 25));
+    }
+  }
+  assert.deepEqual(modelCache?.instances[created.providerId]?.models.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
+
+  // A restarted service must serve the saved catalog without asking the relay again.
+  const restarted = await SettingsService.create(directory);
+  const restartedModels = (await restarted.getModelPreferences()).models.filter((model) => model.provider === created.providerId);
+  assert.deepEqual(restartedModels.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
+  assert.deepEqual((await restarted.getSessionModels()).map((model) => `${model.provider}/${model.id}`).sort(), mockModels.map((model) => `${model.provider}/${model.id}`).sort());
+
   const resolved = await service.resolveModel(created.providerId, "gpt-6-sol");
   assert.equal(resolved.api, "openai-responses");
   assert.equal(resolved.baseUrl, `${origin}/v1`);
@@ -194,6 +212,17 @@ try {
   await service.reloadProviderPlugins();
   assert.equal((await service.getGlobal()).providers.some((provider) => provider.id === second.providerId), true);
   await service.deleteProviderInstance(second.providerId);
+
+  // Deleting one instance must keep the models of the other instance enabled.
+  const keep = await service.createProviderInstance({ pluginId: "mock", name: "Keep Relay", apiKey: "sk-test" });
+  const drop = await service.createProviderInstance({ pluginId: "mock", name: "Drop Relay", apiKey: "sk-test" });
+  await runtime.refresh({ allowNetwork: true, force: true, providers: [keep.providerId, drop.providerId], signal: AbortSignal.timeout(5000) });
+  await service.saveModelPreferences({ enabledModels: [`${keep.providerId}/gpt-6-sol`, `${drop.providerId}/claude-opus-4-8`], defaultProvider: keep.providerId, defaultModel: "gpt-6-sol", thinkingLevel: "off" });
+  await service.deleteProviderInstance(drop.providerId);
+  const settingsAfterDrop = JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")) as { enabledModels?: string[] };
+  assert.deepEqual(settingsAfterDrop.enabledModels, [`${keep.providerId}/gpt-6-sol`]);
+  assert.equal((await service.getSessionModels()).some((model) => model.provider === keep.providerId && model.id === "gpt-6-sol"), true);
+  await service.deleteProviderInstance(keep.providerId);
 
   await unlink(join(agentDir, "provider-plugins", "rightcode.json"));
   await plugins.ensureProviderPluginState();
