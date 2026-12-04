@@ -187,5 +187,5 @@ try {
   console.log("Question tool loop checks passed");
 } finally {
   await agents.dispose();
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
