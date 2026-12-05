@@ -24,7 +24,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
 
   return <main className="login-page">
     <form className="login-card" onSubmit={submit}>
-      <div className="brand-mark"><Box size={22} strokeWidth={1.7} /></div>
+      <div className="brand-mark"><Box size={26} strokeWidth={1.7} /></div>
       <div>
         <h1>Welcome to Pi-Ark</h1>
         <p>Sign in to continue to your workspaces.</p>

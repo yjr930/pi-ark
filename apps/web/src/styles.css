@@ -61,7 +61,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 
 .login-page { min-height: 100%; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 50% 30%, #1b2420 0, #111312 25%, var(--bg) 60%); }
 .login-card { width: min(400px, 100%); padding: 36px; display: flex; flex-direction: column; gap: 22px; border: 1px solid var(--line); border-radius: 18px; background: rgba(20, 20, 21, .92); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
-.brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #345143; border-radius: 12px; background: #17231d; color: #a7f3d0; }
+.brand-mark { width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid #345143; border-radius: 13px; background: #17231d; color: #a7f3d0; }
 .login-card h1 { margin: 0 0 7px; font-size: var(--fs-page); letter-spacing: -.04em; }
 .login-card p { margin: 0; color: var(--muted); font-size: var(--fs-reading); }
 .login-card label { display: flex; flex-direction: column; gap: 8px; color: #bdbdc1; font-size: var(--fs-ui); font-weight: 600; }
