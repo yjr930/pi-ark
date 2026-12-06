@@ -210,6 +210,8 @@ try {
   const delegatedCards = subagentTools.filter({ has: page.locator(".feed-tool-title", { hasText: /^Child task / }) });
   await expect(delegatedCards).toHaveCount(3);
   assert.deepEqual((await delegatedCards.locator(".feed-tool-title").allTextContents()).map((title) => title.trim()), ["Child task 1", "Child task 2", "Child task 3"]);
+  const runtimeText = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim();
+  for (const card of await delegatedCards.all()) assert.match(await runtimeText(card.locator(".feed-tool-runtime")), /^\d{2}:\d{2}:\d{2} · \d+(\.\d)?s$/, "A finished card shows its start time and total duration");
   for (let index = 0; index < tasks.length; index += 1) {
     const card = delegatedCards.nth(index);
     await expect(card.locator(".feed-tool-status")).toHaveText("Completed");
@@ -359,6 +361,28 @@ try {
   await expect(completed).toHaveCount(0);
   assert.equal(await list.locator(`a[href*="session=${tasks[2].sessionId}"]`).count(), 1);
   assert.deepEqual(await activeRows.locator("time").evaluateAll((elements) => elements.map((element) => element.dateTime)), [time(20), time(7), time(6)]);
+
+  phase = "subagent card runtime";
+  const tickStartedAt = new Date(Date.now() - 4000).toISOString();
+  const tickTask = (state, finishedAt) => tickRun.tasks.map((task, index) => index === 0 ? { ...task, state, startedAt: tickStartedAt, finishedAt, updatedAt: finishedAt || new Date().toISOString() } : task);
+  const tickRun = { ...structuredClone(live), revision: live.revision + 1, tasks: live.tasks.map((task) => task) };
+  tickRun.tasks = tickTask("running", undefined);
+  emitState(parent.getSessionId(), { runs: [repeated, tickRun], managed: false });
+  const tickCard = page.locator(".is-subagent-tool").filter({ has: page.locator(".feed-tool-title", { hasText: /^Child task 1$/ }) });
+  const tickText = async () => runtimeText(tickCard.locator(".feed-tool-runtime"));
+  await expect(tickCard.locator(".feed-tool-runtime")).toHaveCount(1);
+  const tickFirst = await tickText();
+  assert.match(tickFirst, /^\d{2}:\d{2}:\d{2} · \d+(\.\d)?s$/, "A running card shows its start time and running duration");
+  await page.waitForTimeout(1300);
+  assert.notEqual(await tickText(), tickFirst, "A running card updates its running duration");
+  const tickFinishedAt = new Date(Date.parse(tickStartedAt) + 3000).toISOString();
+  emitState(parent.getSessionId(), { runs: [repeated, { ...structuredClone(tickRun), revision: tickRun.revision + 1, tasks: tickTask("completed", tickFinishedAt) }], managed: false });
+  await expect.poll(tickText, { timeout: 5000 }).toMatch(/^\d{2}:\d{2}:\d{2} · 3\.0s$/);
+  const tickFrozen = await tickText();
+  assert.match(tickFrozen, /^\d{2}:\d{2}:\d{2} · 3\.0s$/, "A finished card shows the total duration");
+  await page.waitForTimeout(1300);
+  assert.equal(await tickText(), tickFrozen, "A finished card keeps its total duration");
+  emitState(parent.getSessionId(), { runs: [repeated, live], managed: false });
 
   const terminalRun = structuredClone(live); terminalRun.revision += 1;
   terminalRun.tasks[0] = { ...terminalRun.tasks[0], state: "failed", error: "Fixture failure", updatedAt: time(21), finishedAt: time(21) };
