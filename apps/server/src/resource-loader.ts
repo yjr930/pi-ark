@@ -119,6 +119,8 @@ export interface CreateResourceLoaderOptions {
   selection?: SkillSelectionSource;
   extensionFactories?: ExtensionFactory[];
   refreshExtensions?: boolean;
+  /** Puts AGENTS.override.md, AGENTS.md and CLAUDE.md into the system prompt's project_context section. */
+  contextFilesInSystemPrompt?: boolean;
 }
 
 export async function createResourceLoader(options: CreateResourceLoaderOptions): Promise<DefaultResourceLoader> {
@@ -144,7 +146,7 @@ export async function createResourceLoader(options: CreateResourceLoaderOptions)
     cwd: workspace.path,
     agentDir: piArkAgentDir,
     settingsManager,
-    noContextFiles: true,
+    noContextFiles: options.contextFilesInSystemPrompt === false,
     ...(existsSync(systemPromptPath) ? { systemPrompt: systemPromptPath } : { systemPromptOverride: () => undefined }),
     appendSystemPrompt: existsSync(appendSystemPromptPath) ? [appendSystemPromptPath] : [],
     appendSystemPromptOverride: (base) => [resourceGuide(workspace), ...base, ...(options.globalAppend ? [options.globalAppend] : [])],

@@ -74,7 +74,7 @@ async function open(workspace: typeof other) {
 try {
   await mkdir(process.env.PI_ARK_AGENT_DIR, { recursive: true });
   await Promise.all([mkdir(workspace.path), mkdir(other.path)]);
-  await writeFile(join(process.env.PI_ARK_HOME, "config.json"), JSON.stringify({ tls: { keyPath: "key", certPath: "cert" }, auth: { username: "fixture", passwordHash: "fixture" }, workspaces: [workspace, other] }));
+  await writeFile(join(process.env.PI_ARK_HOME, "config.json"), JSON.stringify({ tls: { keyPath: "key", certPath: "cert" }, auth: { username: "fixture", passwordHash: "fixture" }, workspaces: [workspace, other], preferences: { agent: { projectInstructions: { mode: "message", append: "" } } } }));
   await writeFile(join(process.env.PI_ARK_AGENT_DIR, "settings.json"), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false } }));
   await Promise.all([
     writeFile(join(process.env.PI_ARK_AGENT_DIR, "SYSTEM.md"), customSystem),

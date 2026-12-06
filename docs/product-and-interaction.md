@@ -115,7 +115,7 @@ Agent settled 且缺少最后一条非工具内容的历史 turn 在 run collaps
 
 ### 项目指令卡片
 
-Pi-Ark 把项目指令作为一条消息放在 Session 中。这条消息不显示为 User 色带，没有头像、角色标签、消息操作、Rollback 与 fork 入口，用户不能在会话中撤回、编辑或改写它。会话中显示为一条低存在感的折叠行：文件图标、`Project instructions added to this session` 与字符数。
+Pi-Ark 在 Session 消息方式下把项目指令作为一条消息放在 Session 中。这条消息不显示为 User 色带，没有头像、角色标签、消息操作、Rollback 与 fork 入口，用户不能在会话中撤回、编辑或改写它。会话中显示为一条低存在感的折叠行：文件图标、`Project instructions added to this session` 与字符数。项目指令文件通过 system prompt 交付时，会话中没有这条折叠行。
 
 折叠行默认收起，展开后在等宽文本块中显示实际发送给模型的完整文本，文本超过高度上限时在块内滚动。卡片使用比 User 色带更弱的边框与背景，permalink 指向这条消息时只加深卡片边框。对话分段不把这条消息当作 User turn 边界，也不把它归入 User 色带；会话开头的这条消息作为独立段落显示，资源重载与压缩后追加的副本位于对应的 AI response 段内。
 
@@ -250,7 +250,7 @@ Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩
 
 Composer 提供当前 Session 的 model 与 thinking 选择器，选择器直接显示当前模型名称，不显示 `MODEL` 与 `THINKING` 提示文字。Model 列表来自当前可用凭证，每个选项的第二行显示 `Provider 名称 · model id`，同名模型可以按 Provider 区分。Thinking 选项来自所选 model 的 pi capability。选择结果只影响当前 Session。
 
-Conversation 在用户位于底部附近时跟随新输出；用户向上滚动后，后续 event 保留当前阅读位置。User message 的顶部越过 conversation 顶部时，该 message 显示为不透明的 sticky User bar；向上滚动并让原 message 重新进入顶部后，bar 立即切换到前一个 user message。点击 sticky User bar 的任意位置会定位到原 message，并将目标 message 放在 sticky bar 下方且保留 8 px 间距。已经展开的 run collapse summary 以不透明的 sticky row 固定在 User bar 下方。Message permalink 继续使用平滑定位。
+Conversation 在视图位于底部时跟随新输出，跟随状态使用 24 px 的底部间距：视图底部与内容底部的间距不超过 24 px 时视为位于底部，从 Files 返回时保存的跟随状态按同一间距记录。内容高度变化时同样跟随新输出，这类变化包括（展开或收起 run collapse、展开或收起 tool call row、streaming Markdown 重新排版、图片排版），它们发生在两次 snapshot 之间。用户向上滚动离开底部后跟随停止，后续 event 保留当前阅读位置；用户滚动回到底部后跟随恢复。点击 `Show earlier messages` 加载更早的 message 后，新加载的内容插入在当前位置上方，视图保持加载前的阅读位置。指针位于 Composer 区域时，滚轮在没有可滚动的内部元素时移动 conversation；Composer 内部的元素（Queue、Composer 顶部的问题面板、候选列表、Select 菜单）自身可以滚动时，滚轮继续滚动该元素。User message 的顶部越过 conversation 顶部时，该 message 显示为不透明的 sticky User bar；向上滚动并让原 message 重新进入顶部后，bar 立即切换到前一个 user message。点击 sticky User bar 的任意位置会定位到原 message，并将目标 message 放在 sticky bar 下方且保留 8 px 间距。已经展开的 run collapse summary 以不透明的 sticky row 固定在 User bar 下方。Message permalink 继续使用平滑定位。
 
 ### Queue
 
@@ -314,7 +314,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
 - Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model、default thinking level 和 default prompt cache retention。
-- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Project instructions（读取项目指令文件的开关、检测到的文件清单、附加文本与注入文本预览）、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
+- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Project instructions（注入方式开关、检测到的文件清单、附加文本与注入文本预览）、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
 - MCP：MCP server 列表、启用开关、连接状态、诊断与浏览器运行时。
@@ -342,11 +342,17 @@ Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release a
 
 ### Project instructions
 
-**Settings → Agent behavior → Project instructions** 管理会话中注入的项目指令。区块包含读取开关、检测到的文件列表、附加文本编辑区、注入文本预览与 Save project instructions。
+**Settings → Agent behavior → Project instructions** 管理项目指令文件的交付方式。区块由以下控件组成（注入方式开关、检测到的文件列表、附加文本编辑区、预览与 Save project instructions）。
 
-读取开关控制 Pi-Ark 是否读取 Workspace 及其父目录中的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件。关闭读取后，新建 Session、资源重载与下一次压缩都不再注入这条消息，附加文本也不发送。Detected files 逐行显示文件的绝对路径、字符数与 `empty` 标记；文件内容只有空白时字符数为 0 并显示 `empty`。没有检测到文件时，列表位置显示说明文字。
+注入方式开关给用户两种选择。开关打开时，Pi-Ark 为每个新建 Session 生成一条隐藏的项目指令消息，内容来自检测到的文件与附加文本；开关关闭时，项目指令文件进入 system prompt，Session 中没有这条消息，附加文本也不发送。开关默认关闭，也就是默认使用 system prompt 交付。开关下方的说明解释这条规则，并指向区块上方的 Preview effective prompt。
 
-Additional instructions after the generated text 使用代码编辑样式的文本框，内容追加在生成的文件清单与优先级说明之后。Preview injected instructions 展开后显示将要注入的完整文本。开关与附加文本都需要 Save project instructions 确认，保存结果显示在页面顶部；Cancel 恢复已保存的内容，保存失败时区块内显示原因。设置对下一个新建 Session、资源重载与下一次压缩生效；资源重载时 Pi-Ark 追加一条新的项目指令消息，会话里因此出现第二张项目指令卡片。
+Detected files 逐行显示文件的绝对路径、字符数与 `empty` 标记。这些文件来自 Workspace 及其父目录中的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件；文件内容只有空白时字符数为 0 并显示 `empty`。没有检测到文件时，列表位置显示说明文字。两种交付方式下这个列表都显示。
+
+Additional instructions after the generated text 使用代码编辑样式的文本框，内容追加在生成的文件清单与优先级说明之后。开关关闭时文本框不可编辑，已保存的内容仍然显示在文本框里，下方提示说明这段文字只作用于 Session 消息方式，需要往 system prompt 追加内容时使用 Global system prompt append。
+
+Preview injected instructions 只在开关打开时出现，展开后显示将要作为消息发送的完整文本。开关关闭时，区块在预览位置显示一行说明：指令文件通过 system prompt 交付，用户可以展开上方的 Preview effective prompt 查看结果。
+
+开关与附加文本都需要 Save project instructions 确认，保存结果显示在页面顶部；Cancel 恢复已保存的内容，保存失败时区块内显示原因。设置对下一个新建 Session、资源重载与下一次压缩生效；Session 消息方式下，资源重载时 Pi-Ark 追加一条新的项目指令消息，会话里因此出现第二张项目指令卡片。
 
 ### Session automation
 

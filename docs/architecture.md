@@ -263,7 +263,7 @@ Server 每 15 秒向 WebSocket 发送协议 ping 和 `ping` 消息；一个心�
 - 统一启用的文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`），以及父子 Session 自带的 `read_pi_ark_link` 与 `webfetch`；父 Session 还启用 `subagent`、`subagent_message`、`question` 与 `question_background`。
 - Pi-Ark agent directory 中的 Global resources。
 - Global system prompt append。
-- 项目指令文件（按 `preferences.agent.projectInstructions` 注入为 Session 消息，见[项目指令文件的注入设计](design-project-instructions.md)）。
+- 项目指令文件（按 `preferences.agent.projectInstructions.mode` 选择投递方式：`system` 模式进入 system prompt，`message` 模式注入为 Session 消息，见[项目指令文件的注入设计](design-project-instructions.md)）。
 - 已有 SessionManager。
 - `enabledModels` 解析出的 scoped models。
 
@@ -639,7 +639,7 @@ PI_ARK_AGENT_DIR/SYSTEM.md
 PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 ```
 
-Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。Loader 显式选择 Global replacement/append 文件，并通过 `appendSystemPromptOverride` 追加 `preferences.agent.systemPrompt.append`。Loader 以 `noContextFiles: true` 创建，pi SDK 不再把 Workspace 的 AGENTS.override.md、AGENTS.md 或 CLAUDE.md 写入 system prompt 的 `<project_context>` 段，这些文件改由 Session 消息注入。SettingsService、ResourceLoader 与 AgentSession 都使用 `SettingsManager.create(cwd, agentDir, { projectTrusted: false })`，将 pi 的设置来源统一到 Global。
+Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。Loader 显式选择 Global replacement/append 文件，并通过 `appendSystemPromptOverride` 追加 `preferences.agent.systemPrompt.append`。Loader 的 `contextFilesInSystemPrompt` 由 `preferences.agent.projectInstructions.mode` 决定：`system` 模式传入真值，`noContextFiles` 为 `false`，Workspace 的 AGENTS.override.md、AGENTS.md 或 CLAUDE.md 进入 system prompt 的 `<project_context>` 段；`message` 模式传入假值，`noContextFiles` 为 `true`，这些文件改由 Session 消息注入。SettingsService、ResourceLoader 与 AgentSession 都使用 `SettingsManager.create(cwd, agentDir, { projectTrusted: false })`，将 pi 的设置来源统一到 Global。
 
 `PI_ARK_HOME/config.json` 的共享 preferences 使用以下结构：
 
@@ -648,7 +648,7 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
   "preferences": {
     "agent": {
       "systemPrompt": { "append": "" },
-      "projectInstructions": { "enabled": true, "append": "" }
+      "projectInstructions": { "mode": "system", "append": "" }
     },
     "files": { "showHiddenFiles": true, "maxPreviewSizeMb": 10 },
     "terminal": { "shell": "auto", "executable": "", "args": [], "env": {} },
@@ -664,15 +664,17 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
 }
 ```
 
-缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 包含 `systemPrompt.append` 与 `projectInstructions`，后者保存项目指令文件注入的开关与追加文本；`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.modelPresets` 保存模型预设（`defaultPresetId` 与 `presets`），`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件与搜索工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；project instructions PUT 使用 `{ enabled, append }` payload；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 包含 `systemPrompt.append` 与 `projectInstructions`，后者保存项目指令文件的投递模式与追加文本，`mode` 取值为 `system` 或 `message`，默认 `system`；`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.modelPresets` 保存模型预设（`defaultPresetId` 与 `presets`），`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件与搜索工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；project instructions PUT 使用 `{ mode, append }` payload，`mode` 只接受 `system` 与 `message`；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
 
 ### 项目指令文件
 
 `project-instructions.ts` 调用 SDK 的 `loadProjectContextFiles({ cwd: workspace.path, agentDir: PI_ARK_AGENT_DIR })` 扫描指令文件，再渲染为纯文本。`projectInstructionsContent()` 一次返回渲染文本与文件摘要（`path`、`characters`、`empty`）。
 
-`AgentService.buildSessionRuntime()` 在 `createAgentSession` 之前判断：`preferences.agent.projectInstructions.enabled` 为真，且本次是 Session 构建（`previous === undefined` 且 Session 没有消息）或资源重载（`previous !== undefined`）时，调用 `manager.appendCustomMessageEntry("pi-ark.project-instructions", content, false, { appendedAt, reason })` 追加消息，`reason` 取 `start` 或 `reload`。fork 与重新打开已有 Session 不追加。设置值在运行时构建时读取并保存在 Session 句柄上。
+`AgentService.buildSessionRuntime()`、`AgentService.getGlobalSystemPrompt()` 与 `ExtensionService` 的 resource loader 都按 `preferences.agent.projectInstructions.mode` 设置 `contextFilesInSystemPrompt`：`system` 模式让 pi SDK 把项目指令文件写入 system prompt 的 `<project_context>` 段，`message` 模式关闭 SDK 的上下文文件扫描。
 
-`onEvent` 的 `compaction_end` 分支在压缩成功且未中止时，使用句柄保存的设置再追加一条消息，`reason` 为 `compact`，随后写入 `COMPACTION_TIMING`。该分支直接写 SessionManager，不调用 `session.prompt`。`rollbackState()` 在查找回滚标记时跳过末尾的项目指令消息，资源重载不影响已登记的回滚。
+`message` 模式下 `AgentService.buildSessionRuntime()` 在 `createAgentSession` 之前判断：`preferences.agent.projectInstructions.mode` 为 `message`，且本次是 Session 构建（`previous === undefined` 且 Session 没有消息）或资源重载（`previous !== undefined`）时，调用 `manager.appendCustomMessageEntry("pi-ark.project-instructions", content, false, { appendedAt, reason })` 追加消息，`reason` 取 `start` 或 `reload`。fork 与重新打开已有 Session 不追加。`system` 模式在这两个时机都不追加。设置值在运行时构建时读取并保存在 Session 句柄上。
+
+`onEvent` 的 `compaction_end` 分支在压缩成功且未中止、且句柄保存的模式为 `message` 时，使用句柄保存的设置再追加一条消息，`reason` 为 `compact`，随后写入 `COMPACTION_TIMING`。该分支直接写 SessionManager，不调用 `session.prompt`。`rollbackState()` 在查找回滚标记时跳过末尾的项目指令消息，资源重载不影响已登记的回滚。
 
 `buildSessionDisplayMessages()` 保留 `customType` 为 `pi-ark.project-instructions` 的 custom 消息，其他 `display` 为 `false` 的 custom 消息继续丢弃；保留的消息附加 `instructions: true` 与 `customType`，Web 端据此渲染设置卡片。接口与消息格式见[项目指令文件的注入设计](design-project-instructions.md)。
 
@@ -853,7 +855,7 @@ interface TerminalInfo {
 | DELETE | `/api/settings/provider-instances/:providerId` | 删除 Provider 实例、API key 与模型选择，返回 `{ global, preferences }` |
 | GET | `/api/settings/session-models` | 当前已勾选且可用的 Session models |
 | GET/PUT | `/api/settings/system-prompt` | 读取 effective prompt preview，或保存 Global append |
-| GET/PUT | `/api/settings/project-instructions` | 返回 `{ settings, files, preview }`；PUT body 为 `{ enabled, append }`，`files` 是第一个 Workspace 的文件摘要，`preview` 与 Session 收到的消息使用同一个渲染函数 |
+| GET/PUT | `/api/settings/project-instructions` | 返回 `{ settings, files, preview }`；PUT body 为 `{ mode, append }`，`files` 是第一个 Workspace 的文件摘要，`preview` 是 `message` 模式的渲染结果，`system` 模式返回空字符串 |
 | GET/PATCH | `/api/settings/memory` | 返回 `{ defaults, prompt }`（`prompt` 为内置的主动提议提示词）。PATCH 支持部分布尔字段（`enabled`、`autoIndex`、`proactive` 和 `reviewEntries`），省略字段保持原值 |
 | GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `agent.projectInstructions`、`terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
 | PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |

@@ -593,9 +593,9 @@ export interface SessionAutomationResponse {
 }
 
 export interface ProjectInstructionsSettings {
-  /** Read project instruction files into new Sessions. */
-  enabled: boolean;
-  /** User text placed after the generated instruction text. */
+  /** Delivery of the project instruction files: inside the system prompt or as one hidden Session message. */
+  mode: "system" | "message";
+  /** User text placed after the generated instruction text in message mode. */
   append: string;
 }
 
@@ -608,7 +608,7 @@ export interface ProjectInstructionFile {
 export interface ProjectInstructionsResponse {
   settings: ProjectInstructionsSettings;
   files: ProjectInstructionFile[];
-  /** Exact text injected into new Sessions. */
+  /** Exact text injected into new Sessions in message mode, empty in system mode. */
   preview: string;
 }
 

@@ -84,7 +84,7 @@ try {
   await Promise.all([
     writeFile(join(home, "config.json"), JSON.stringify({
       tls: { keyPath: "fixture-key", certPath: "fixture-cert" }, auth: { username: "fixture", passwordHash: "fixture" }, workspaces: [workspace],
-      preferences: { agent: { systemPrompt: { append: originalInstructions } } },
+      preferences: { agent: { systemPrompt: { append: originalInstructions }, projectInstructions: { mode: "message", append: "" } } },
     })),
     writeFile(join(agentDir, "settings.json"), JSON.stringify({ defaultThinkingLevel: "low", retry: { enabled: false }, compaction: { enabled: false } })),
     writeFile(contextPath, originalContext),
@@ -93,7 +93,7 @@ try {
     writeFile(removedPath, extensionSource(removedTool, "Fixture tool to remove", "Removed extension result")),
   ]);
 
-  const [{ AgentService }, { WorkspaceService }, { saveGlobalSystemPrompt }, { contentText, createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools }] = await Promise.all([
+  const [{ AgentService }, { WorkspaceService }, { saveGlobalProjectInstructions, saveGlobalSystemPrompt }, { contentText, createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools }] = await Promise.all([
     import("../apps/server/src/agents.ts"), import("../apps/server/src/workspaces.ts"), import("../apps/server/src/config.ts"), import("@earendil-works/pi-ai"),
   ]);
   const settings = {
@@ -318,6 +318,15 @@ try {
   assert.ok(refreshedOther.getActiveToolNames().includes(addedTool));
   await service.restoreRollback(workspace, otherId);
   assert.ok(refreshedOther.sessionManager.getBranch().some((entry) => entry.id === rollback.restoreEntryId));
+
+  // The system mode reloads resources without appending a message, and the file returns to the system prompt.
+  await saveGlobalProjectInstructions({ mode: "system", append: "" });
+  const entriesBeforeSystemReload = handle.session.sessionManager.getEntryCount();
+  await reload();
+  assert.equal(handle.session.sessionManager.getEntryCount(), entriesBeforeSystemReload, "A system mode reload must not append a project instructions entry");
+  const systemMode = await recordRequests(handle.session);
+  await prompt("Check the system prompt in the system mode.");
+  assert.ok(systemMode.requests[0].systemPrompt.includes(updatedContext), "The system mode must put the workspace AGENTS.md into the system prompt");
 } finally {
   try { await agents?.dispose(); }
   finally { await rm(directory, { recursive: true, force: true }); }

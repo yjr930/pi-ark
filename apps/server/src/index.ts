@@ -66,7 +66,10 @@ const memory = new WorkspaceMemory(join(arkHome, "memory"), undefined, loadMemor
 const agents = new AgentService(settings, workspaces, memory, ensureMemoryStore);
 const skills = new SkillService(workspaces, () => agents.reloadIdleSessions());
 const mcp = new McpService(() => agents.reloadIdleSessions());
-const extensions = new ExtensionService(workspaces, async (workspace) => createResourceLoader({ workspace, globalAppend: (await loadGlobalPreferences()).agent.systemPrompt.append }), () => agents.reloadIdleSessions());
+const extensions = new ExtensionService(workspaces, async (workspace) => {
+  const preferences = await loadGlobalPreferences();
+  return createResourceLoader({ workspace, globalAppend: preferences.agent.systemPrompt.append, contextFilesInSystemPrompt: preferences.agent.projectInstructions.mode === "system" });
+}, () => agents.reloadIdleSessions());
 const fileSearch = new FileSearchIndex();
 await mcp.ensureConfig();
 
@@ -203,7 +206,7 @@ app.put<{ Body: GlobalPreferences["agent"]["systemPrompt"] }>("/api/settings/sys
 function projectInstructionsResponse(settings: GlobalPreferences["agent"]["projectInstructions"]) {
   const workspace = workspaces.list()[0] || { id: "global-preview", name: "Global preview", path: process.cwd() };
   const { content, files } = projectInstructionsContent(workspace, settings);
-  return { settings, files, preview: settings.enabled ? content : "" };
+  return { settings, files, preview: settings.mode === "message" ? content : "" };
 }
 app.get("/api/settings/project-instructions", async () => projectInstructionsResponse(await loadProjectInstructionsSettings()));
 app.put<{ Body: GlobalPreferences["agent"]["projectInstructions"] }>("/api/settings/project-instructions", async (request) => projectInstructionsResponse((await saveGlobalProjectInstructions(request.body)).agent.projectInstructions));

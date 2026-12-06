@@ -41,7 +41,7 @@ const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src
   await config.ensureWorkspaceState(otherWorkspace);
   assert.deepEqual(await readdir(join(otherWorkspace.path, ".pi-ark")), ["sessions"]);
   const defaults = await config.loadGlobalPreferences();
-  assert.deepEqual(defaults.agent, { systemPrompt: { append: "" }, projectInstructions: { enabled: true, append: "" } });
+  assert.deepEqual(defaults.agent, { systemPrompt: { append: "" }, projectInstructions: { mode: "system", append: "" } });
   assert.deepEqual(defaults.files, { showHiddenFiles: true, maxPreviewSizeMb: 10 });
   assert.deepEqual(defaults.memory, { enabled: false, autoIndex: false, proactive: false, reviewEntries: true });
   assert.deepEqual(defaults.approvals, { deleteCommands: "on", deleteCommandsDenyMessage: DEFAULT_DELETE_COMMAND_DENY_MESSAGE });
@@ -56,29 +56,29 @@ const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src
   assert.deepEqual(saved.auth, { username: "check", passwordHash: "check" });
   assert.deepEqual(saved.tls, { keyPath: "/tmp/key", certPath: "/tmp/cert" });
   assert.equal(saved.workspaces[0].name, "Queued workspace");
-  assert.deepEqual(saved.preferences, { agent: { systemPrompt: { append: "Shared instructions" }, projectInstructions: { enabled: true, append: "" } }, files: { showHiddenFiles: false, maxPreviewSizeMb: 20 }, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
+  assert.deepEqual(saved.preferences, { agent: { systemPrompt: { append: "Shared instructions" }, projectInstructions: { mode: "system", append: "" } }, files: { showHiddenFiles: false, maxPreviewSizeMb: 20 }, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
   assert.deepEqual(JSON.parse(await readFile(config.configPath, "utf8")).preferences, saved.preferences);
   await Promise.all([
     config.saveGlobalPreferences({ files: { showHiddenFiles: true, maxPreviewSizeMb: 24 } }),
     config.saveGlobalSystemPrompt({ append: "Latest shared instructions" }),
   ]);
-  assert.deepEqual(await config.loadGlobalPreferences(), { agent: { systemPrompt: { append: "Latest shared instructions" }, projectInstructions: { enabled: true, append: "" } }, files: { showHiddenFiles: true, maxPreviewSizeMb: 24 }, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
+  assert.deepEqual(await config.loadGlobalPreferences(), { agent: { systemPrompt: { append: "Latest shared instructions" }, projectInstructions: { mode: "system", append: "" } }, files: { showHiddenFiles: true, maxPreviewSizeMb: 24 }, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
   await config.saveGlobalSystemPrompt({ append: "Shared instructions" });
   const legacyInput = { agent: { tools: [], systemPrompt: { append: "Stale client append" } }, files: { showHiddenFiles: false, maxPreviewSizeMb: 30 } };
-  assert.deepEqual(await config.saveGlobalPreferences(legacyInput), { agent: { systemPrompt: { append: "Shared instructions" }, projectInstructions: { enabled: true, append: "" } }, files: legacyInput.files, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
+  assert.deepEqual(await config.saveGlobalPreferences(legacyInput), { agent: { systemPrompt: { append: "Shared instructions" }, projectInstructions: { mode: "system", append: "" } }, files: legacyInput.files, terminal: { shell: "auto", executable: "", args: [], env: {} }, skills: { disabledBuiltin: [], disabledGlobal: [], disabledWorkspace: {} }, memory: defaults.memory, approvals: defaults.approvals, modelPresets: defaults.modelPresets, sessionAutomation: defaults.sessionAutomation, cacheRetention: "short" });
   await assert.rejects(config.saveGlobalSystemPrompt({ append: "x".repeat(100001) }), /100000 characters/);
   const service = new AgentService({ getModelPresets: async () => defaultModelPresetSettings() } as never, new WorkspaceService([workspace, otherWorkspace]));
   for (const tools of [["read"], [], ["obsolete-tool"]]) {
     const current = JSON.parse(await readFile(config.configPath, "utf8"));
     current.preferences.agent.tools = tools;
     await writeFile(config.configPath, JSON.stringify(current));
-    assert.deepEqual((await config.loadGlobalPreferences()).agent, { systemPrompt: { append: "Shared instructions" }, projectInstructions: { enabled: true, append: "" } });
+    assert.deepEqual((await config.loadGlobalPreferences()).agent, { systemPrompt: { append: "Shared instructions" }, projectInstructions: { mode: "system", append: "" } });
     for (const target of [workspace, otherWorkspace]) {
       const preview = await service.getGlobalSystemPrompt(target);
       for (const tool of ["read", "bash", "edit", "write", "ls", "grep", "find", "read_pi_ark_link", "subagent", "question", "question_background"]) assert.match(preview.content, new RegExp(`\\b${tool}\\b`));
       assert.equal(preview.content.includes("Use bash for file operations like ls, rg, find"), false);
       assert.match(preview.content, /Shared instructions/);
-      assert.equal(preview.content.includes("Workspace project instructions for the system prompt check."), false);
+      assert.equal(preview.content.includes("Workspace project instructions for the system prompt check."), target === workspace, "The default system mode must put the workspace AGENTS.md into the system prompt");
     }
   }
   await writeFile(join(agentDir, "SYSTEM.md"), "Global replacement");
@@ -98,9 +98,10 @@ const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src
   }
   await config.saveGlobalSystemPrompt({ append: "" });
   assert.deepEqual((await config.loadGlobalPreferences()).agent.systemPrompt, { append: "" });
-  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { enabled: true, append: "" });
-  await config.saveGlobalProjectInstructions({ enabled: false, append: "  Extra project rules.  " });
-  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { enabled: false, append: "Extra project rules." });
-  await assert.rejects(config.saveGlobalProjectInstructions({ enabled: true, append: "x".repeat(20001) }), /20000 characters/);
+  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { mode: "system", append: "" });
+  await config.saveGlobalProjectInstructions({ mode: "message", append: "  Extra project rules.  " });
+  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { mode: "message", append: "Extra project rules." });
+  assert.equal((await service.getGlobalSystemPrompt(workspace)).content.includes("Workspace project instructions for the system prompt check."), false, "The message mode must keep the workspace AGENTS.md out of the system prompt");
+  await assert.rejects(config.saveGlobalProjectInstructions({ mode: "system", append: "x".repeat(20001) }), /20000 characters/);
   console.log("global configuration and system prompt checks passed");
 } finally { await rm(directory, { recursive: true, force: true }); }

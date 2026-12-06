@@ -670,15 +670,15 @@ PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 
 ### Agent behavior → Project instructions
 
-Pi-Ark 把项目指令文件作为一条消息交给 Agent。这个区块可以先确认检测到的文件与将要发送的文本，再保存。
+Pi-Ark 把项目指令文件交给 Agent 的方式有两种：作为一条隐藏的 Session 消息，或者作为 system prompt 的一部分。这个区块可以先确认检测到的文件与将要发送的文本，再保存。
 
-1. Detected files 列出检测到的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件，每行显示路径、字符数与 `empty` 标记。文件内容只有空白时显示字符数 0 和 `empty`。没有检测到文件时，列表位置显示说明文字。
-2. 勾选或取消 Read project instruction files。取消后 Pi-Ark 不读取这些文件，新建 Session 不注入项目指令，附加文本也不发送。
-3. 在 Additional instructions after the generated text 中输入自己的说明。这段文字追加在生成的文件清单与优先级说明之后。
-4. 展开 Preview injected instructions 查看将要注入的完整文本。
+1. Detected files 列出检测到的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件，每行显示路径、字符数与 `empty` 标记。文件内容只有空白时显示字符数 0 和 `empty`。没有检测到文件时，列表位置显示说明文字。两种交付方式下这个列表都显示。
+2. 按需要设置 Inject project instructions as a Session message。打开时，新建 Session 收到一条隐藏的指令消息；关闭时，指令文件进入 system prompt，新建 Session 中没有这条消息。开关默认关闭。关闭状态下，展开上方的 Preview effective prompt 可以查看 Agent 实际收到的 system prompt。
+3. 在 Additional instructions after the generated text 中输入自己的说明。这段文字追加在生成的文件清单与优先级说明之后，开关打开时可以编辑；关闭时文本框不可编辑，已保存的内容仍然显示，需要往 system prompt 追加内容时使用 Global system prompt append。
+4. 开关打开时，展开 Preview injected instructions 查看将要作为消息发送的完整文本。
 5. 点击 Save project instructions。Cancel 恢复已保存的内容。
 
-注入的指令在会话中显示为 `Project instructions added to this session` 折叠行，展开可以查看发送的文本；这条消息不提供编辑、Rollback 与 fork 入口。保存后的设置对下一个新建 Session 与下一次压缩生效；已打开的 Session 需要执行 [`/reload`](#发送-message) 才会使用新的文本，重载后会话末尾追加一条新的项目指令消息。
+开关打开时，注入的指令在会话中显示为 `Project instructions added to this session` 折叠行，展开可以查看发送的文本；这条消息不提供编辑、Rollback 与 fork 入口。保存后的设置对下一个新建 Session 与下一次压缩生效；已打开的 Session 需要执行 [`/reload`](#发送-message) 才会使用新的交付方式与文本，Session 消息方式下重载后会话末尾追加一条新的项目指令消息。
 
 ### Agent behavior → Session automation
 

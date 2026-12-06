@@ -1045,7 +1045,7 @@ export class AgentService {
     const systemPromptPath = join(piArkAgentDir, "SYSTEM.md");
     const appendSystemPromptPath = join(piArkAgentDir, "APPEND_SYSTEM.md");
     const settingsManager = createGlobalSettingsManager(workspace.path);
-    const resourceLoader = await createWorkspaceResourceLoader({ workspace, globalAppend: preferences.agent.systemPrompt.append, settingsManager });
+    const resourceLoader = await createWorkspaceResourceLoader({ workspace, globalAppend: preferences.agent.systemPrompt.append, settingsManager, contextFilesInSystemPrompt: preferences.agent.projectInstructions.mode === "system" });
     const extensionTools = extensionToolNames(resourceLoader);
     const tools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, SUBAGENT, SUBAGENT_MESSAGE, ...QUESTION_TOOLS, ...extensionTools])];
     const { session } = await createAgentSession({ cwd: workspace.path, settingsManager, sessionManager: SessionManager.inMemory(), tools, customTools: [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), await this.subagentTool(workspace, "preview"), createSubagentMessageTool(() => Promise.reject(new Error("Subagent messages are unavailable in the system prompt preview"))), ...createQuestionTools(() => Promise.reject(new Error("Questions are unavailable in the system prompt preview")), () => Promise.reject(new Error("Questions are unavailable in the system prompt preview")))], resourceLoader });
@@ -1075,6 +1075,7 @@ export class AgentService {
       workspace, globalAppend: origin ? `${systemPromptAppend}\n\n${SUBAGENT_ROLE_PROMPT}` : systemPromptAppend,
       settingsManager, extensionFactories: [...(memory ? [createMemoryExtension(memory, memoryStoreId)] : []), createDeleteApprovalExtension((input) => this.requestDeleteApproval(workspace, input), () => loadEffectiveApprovalSettings(workspace))],
       refreshExtensions: Boolean(previous),
+      contextFilesInSystemPrompt: preferences.agent.projectInstructions.mode === "system",
     });
     if (previous) {
       const { errors, runtime } = resourceLoader.getExtensions();
@@ -1086,7 +1087,7 @@ export class AgentService {
     const modelConfiguration = await this.settings.getSessionModelConfiguration();
     const hasExistingSession = manager.buildSessionContext().messages.length > 0;
     const projectInstructions = preferences.agent.projectInstructions;
-    if (projectInstructions.enabled && (previous !== undefined || !hasExistingSession)) {
+    if (projectInstructions.mode === "message" && (previous !== undefined || !hasExistingSession)) {
       const { content } = projectInstructionsContent(workspace, projectInstructions);
       manager.appendCustomMessageEntry(PROJECT_INSTRUCTIONS_TYPE, content, false, { appendedAt: Date.now(), reason: previous ? "reload" : "start" });
     }
@@ -1170,7 +1171,7 @@ export class AgentService {
       const startedAt = handle.compactionStartedAt;
       handle.compactionStartedAt = undefined;
       if (event.result && !event.aborted) {
-        if (handle.projectInstructions.enabled) {
+        if (handle.projectInstructions.mode === "message") {
           const { content } = projectInstructionsContent(handle.workspace, handle.projectInstructions);
           handle.session.sessionManager.appendCustomMessageEntry(PROJECT_INSTRUCTIONS_TYPE, content, false, { appendedAt: Date.now(), reason: "compact" });
         }

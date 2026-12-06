@@ -47,19 +47,20 @@ try {
   const { defaultProjectInstructionsSettings, normalizeProjectInstructionsSettings, validateProjectInstructionsSettings, MAX_PROJECT_INSTRUCTIONS_APPEND } = settingsModule;
 
   // Settings defaults, normalization, and validation.
-  assert.deepEqual(defaultProjectInstructionsSettings(), { enabled: true, append: "" });
-  assert.deepEqual(normalizeProjectInstructionsSettings(undefined), { enabled: true, append: "" });
-  assert.deepEqual(normalizeProjectInstructionsSettings({ enabled: "yes", append: 3 }), { enabled: true, append: "" });
-  assert.deepEqual(normalizeProjectInstructionsSettings({ enabled: false, append: "  Keep this.  " }), { enabled: false, append: "Keep this." });
+  assert.deepEqual(defaultProjectInstructionsSettings(), { mode: "system", append: "" });
+  assert.deepEqual(normalizeProjectInstructionsSettings(undefined), { mode: "system", append: "" });
+  assert.deepEqual(normalizeProjectInstructionsSettings({ mode: "broadcast", append: 3 }), { mode: "system", append: "" });
+  assert.deepEqual(normalizeProjectInstructionsSettings({ mode: "message", append: "  Keep this.  " }), { mode: "message", append: "Keep this." });
+  assert.deepEqual(normalizeProjectInstructionsSettings({ enabled: true, append: "" }), { mode: "message", append: "" });
+  assert.deepEqual(normalizeProjectInstructionsSettings({ enabled: false, append: "Legacy" }), { mode: "system", append: "Legacy" });
   assert.equal(normalizeProjectInstructionsSettings({ append: "x".repeat(MAX_PROJECT_INSTRUCTIONS_APPEND + 10) }).append.length, MAX_PROJECT_INSTRUCTIONS_APPEND);
-  assert.deepEqual(validateProjectInstructionsSettings({ enabled: false, append: "  Keep this.  " }), { enabled: false, append: "Keep this." });
+  assert.deepEqual(validateProjectInstructionsSettings({ mode: "message", append: "  Keep this.  " }), { mode: "message", append: "Keep this." });
   assert.throws(() => validateProjectInstructionsSettings(null), /Invalid project instructions settings/);
-  assert.throws(() => validateProjectInstructionsSettings({ append: "" }), /must be on or off/);
-  assert.throws(() => validateProjectInstructionsSettings({ enabled: true, append: 1 }), /must be text/);
-  assert.throws(() => validateProjectInstructionsSettings({ enabled: true, append: "x".repeat(MAX_PROJECT_INSTRUCTIONS_APPEND + 1) }), /20000 characters/);
-  const saved = await config.saveGlobalProjectInstructions({ enabled: true, append: "Fixture append." });
-  assert.deepEqual(saved.agent.projectInstructions, { enabled: true, append: "Fixture append." });
-  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { enabled: true, append: "Fixture append." });
+  assert.throws(() => validateProjectInstructionsSettings({ append: "" }), /must be system or message/);
+  assert.throws(() => validateProjectInstructionsSettings({ enabled: true, append: "" }), /must be system or message/);
+  assert.throws(() => validateProjectInstructionsSettings({ mode: "on", append: "" }), /must be system or message/);
+  assert.throws(() => validateProjectInstructionsSettings({ mode: "system", append: 1 }), /must be text/);
+  assert.throws(() => validateProjectInstructionsSettings({ mode: "system", append: "x".repeat(MAX_PROJECT_INSTRUCTIONS_APPEND + 1) }), /20000 characters/);
 
   // Rendering is deterministic for zero files, one non-empty file, one empty file, and an append.
   assert.equal(renderProjectInstructions([], ""), "No project instruction files were found for this session (AGENTS.override.md, AGENTS.md, CLAUDE.md family).");
@@ -85,13 +86,13 @@ try {
   assert.equal(scanned.length, 1);
   assert.equal(scanned[0].path, join(workspace.path, "AGENTS.md"));
   assert.equal(scanned[0].content, instructionText);
-  const renderedWorkspace = projectInstructionsContent(workspace, { enabled: true, append: "Fixture append." });
+  const renderedWorkspace = projectInstructionsContent(workspace, { mode: "message", append: "Fixture append." });
   assert.equal(renderedWorkspace.files.length, 1);
   assert.deepEqual(renderedWorkspace.files[0], { path: join(workspace.path, "AGENTS.md"), characters: instructionText.length, empty: false });
   assert.ok(renderedWorkspace.content.includes(instructionText));
   assert.ok(renderedWorkspace.content.endsWith("Additional instructions from the user's settings:\nFixture append."));
 
-  // A new Session receives exactly one hidden project instructions message.
+  // The default system mode carries the workspace AGENTS.md in the system prompt and appends no message.
   const settings = {
     getSessionModelConfiguration: async () => ({ model: defaultModel, scopedModels: [] }),
     getModelPresets: async () => ({ defaultPresetId: "inherit", presets: [{ id: "inherit", name: "Inherit main Session", tiers: [{ id: "inherit", name: "inherit", description: "Use the main Session model and thinking level.", model: null }] }] }),
@@ -99,6 +100,17 @@ try {
   } satisfies Pick<SettingsService, "getSessionModelConfiguration" | "getModelPresets" | "getModelContextWindow">;
   const service = agents = new AgentService(settings as unknown as SettingsService, new WorkspaceService([workspace]));
   const { handles } = service as unknown as { handles: Map<string, { session: AgentSession }> };
+  const { id: systemModeId } = await service.create(workspace);
+  const systemModeHandle = handles.get(`${workspace.id}:${systemModeId}`);
+  assert.ok(systemModeHandle, "Missing loaded Session");
+  const systemModeEntries = systemModeHandle.session.sessionManager.getEntries();
+  assert.equal(systemModeEntries.filter((entry) => entry.type === "custom_message" && entry.customType === PROJECT_INSTRUCTIONS_TYPE).length, 0);
+  assert.ok(systemModeHandle.session.systemPrompt.includes(instructionText), "The default system mode must put the workspace AGENTS.md into the system prompt");
+
+  // Saving the message mode makes every new Session carry exactly one hidden project instructions message.
+  const saved = await config.saveGlobalProjectInstructions({ mode: "message", append: "Fixture append." });
+  assert.deepEqual(saved.agent.projectInstructions, { mode: "message", append: "Fixture append." });
+  assert.deepEqual((await config.loadGlobalPreferences()).agent.projectInstructions, { mode: "message", append: "Fixture append." });
   const { id } = await service.create(workspace);
   const handle = handles.get(`${workspace.id}:${id}`);
   assert.ok(handle, "Missing loaded Session");
@@ -110,7 +122,9 @@ try {
   assert.equal(instructionEntry.display, false);
   assert.deepEqual(instructionEntry.details, { appendedAt: (instructionEntry.details as { appendedAt: number }).appendedAt, reason: "start" });
   assert.ok(instructionEntry.content.includes(instructionText));
+  assert.ok(instructionEntry.content.includes("Additional instructions from the user's settings:\nFixture append."));
   assert.ok(handle.session.messages.some((message) => message.role === "custom" && message.customType === PROJECT_INSTRUCTIONS_TYPE));
+  assert.equal(handle.session.systemPrompt.includes(instructionText), false, "The message mode must keep the workspace AGENTS.md out of the system prompt");
 
   // The display projection keeps the entry and flags it for the settings card.
   const displayMessages = display.buildSessionDisplayMessages(handle.session.sessionManager);
@@ -133,7 +147,7 @@ try {
   const forkedEntries = forkedHandle.session.sessionManager.getBranch();
   assert.equal(forkedEntries.filter((entry) => entry.type === "custom_message" && entry.customType === PROJECT_INSTRUCTIONS_TYPE).length, 1);
 
-  console.log("project instructions checks passed (settings, rendering, injection, fork, and display projection).");
+  console.log("project instructions checks passed (settings, rendering, system prompt delivery, message injection, fork, and display projection).");
 } finally {
   try { await agents?.dispose(); }
   finally { await rm(directory, { recursive: true, force: true }); }
