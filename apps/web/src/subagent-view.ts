@@ -45,3 +45,25 @@ export function subagentCallTasks(call: { arguments?: Record<string, unknown> } 
   if (!Array.isArray(tasks)) return [];
   return tasks.flatMap((task) => task && typeof task === "object" && typeof (task as { title?: unknown }).title === "string" && (task as { title: string }).title ? [{ title: (task as { title: string }).title }] : []);
 }
+
+/**
+ * Task records carried by one `subagent` tool result. The tool stores the run in `details`; older
+ * records only carry the JSON text, which has the same shape.
+ */
+export function subagentResultTasks(result: { details?: unknown; content?: unknown } | undefined): SubagentRun["tasks"] {
+  if (!result) return [];
+  const details = result.details;
+  if (details && typeof details === "object" && Array.isArray((details as { tasks?: unknown }).tasks)) return (details as { tasks: SubagentRun["tasks"] }).tasks;
+  const text = typeof result.content === "string" ? result.content : Array.isArray(result.content) ? result.content.flatMap((block) => block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string" ? [(block as { text: string }).text] : []).join("\n") : "";
+  try {
+    const parsed = JSON.parse(text) as { tasks?: unknown };
+    return parsed && Array.isArray(parsed.tasks) ? parsed.tasks as SubagentRun["tasks"] : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Card label for one delegated task state, for example `running` becomes `Running`. */
+export function subagentStateLabel(state: SubagentRun["tasks"][number]["state"]): string {
+  return state.charAt(0).toUpperCase() + state.slice(1);
+}

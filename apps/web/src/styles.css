@@ -619,25 +619,16 @@ html, body { color: var(--text); background: var(--bg); }
   .composer-model .ark-select-menu { right: 0; left: 0; width: auto; }
 }
 .ark-select-menu em { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Subagent rows list every delegated task; each task row opens its child Session. */
-.feed-tool-split { min-width: 0; width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 4px 0; }
-.feed-tool-subagent-head { min-width: 0; width: 100%; display: flex; align-items: center; gap: 8px; }
-.feed-tool-subagent-head .feed-tool-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-size: var(--fs-dense); }
-.feed-tool-subagent-head .feed-tool-status { flex: none; margin-left: auto; }
-.feed-tool-tasks { min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-left: 27px; }
+/* A subagent call renders one card per task: the row opens the child Session, the button expands the task. */
+.feed-tool-split { min-width: 0; width: 100%; display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .feed-tool-jump { min-width: 0; color: var(--text-soft); text-decoration: none; }
-.feed-tool-task { min-width: 0; min-height: 20px; display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; color: var(--text-soft); text-decoration: none; }
-.feed-tool-details > summary .feed-tool-task strong { min-width: 0; max-width: none; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); font-size: var(--fs-dense); font-weight: 500; }
-.feed-tool-task:hover { background: var(--hover); }
-.feed-tool-task:hover strong { color: var(--accent); }
-.feed-tool-task-state { flex: none; color: var(--muted-2); font-size: var(--fs-caption); }
-.feed-tool-task-state.state-running, .feed-tool-task-state.state-queued { color: var(--warning); }
-.feed-tool-task-state.state-completed { color: var(--saved); }
-.feed-tool-task-state.state-failed, .feed-tool-task-state.state-cancelled, .feed-tool-task-state.state-interrupted { color: var(--danger); }
 .feed-tool-session { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; }
+.feed-tool-session .feed-tool-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-size: var(--fs-dense); }
+.feed-tool-session .feed-tool-status { flex: none; margin-left: auto; }
 .feed-tool-session:hover strong, .feed-tool-session:hover .feed-tool-logo { color: var(--accent); }
 .feed-tool-expand { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 4px; color: var(--muted); background: transparent; cursor: pointer; }
 .feed-tool-expand:hover { color: var(--text); background: var(--hover); }
+.feed-tool-note { margin: 0; color: var(--muted-2); font-size: var(--fs-caption); }
 
 /* Workspace Memory and its Notebook and conversation entry points. */
 .notebook-header > div:first-child { min-width: 0; }

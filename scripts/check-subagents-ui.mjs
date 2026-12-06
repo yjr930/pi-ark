@@ -26,12 +26,15 @@ let serverLog = "";
 let phase = "fixture setup";
 const browserErrors = [];
 
-function appendCalls(manager, calls) {
+function appendCalls(manager, calls, options = {}) {
   const message = answer("");
-  message.content = calls.map(({ name = "read", label }) => ({ type: "toolCall", id: randomUUID(), name, arguments: name === "subagent" ? { tasks: [{ title: label, task: "Inspect delegated fixture", expectedResult: "Report fixture result" }] } : { path: label } }));
+  message.content = calls.map(({ name = "read", label, titles, id }) => ({ type: "toolCall", id: id || randomUUID(), name, arguments: name === "subagent" ? { tasks: (titles || [label]).map((title) => ({ title, task: "Inspect delegated fixture", expectedResult: "Report fixture result" })) } : { path: label } }));
   message.stopReason = "toolUse";
   manager.appendMessage(message);
-  for (const call of message.content) manager.appendMessage({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: `Fixture result for ${call.name}` }], isError: false, timestamp: Date.now() });
+  for (const call of message.content) {
+    const details = options.details?.[call.id];
+    manager.appendMessage({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: options.text?.[call.id] || `Fixture result for ${call.name}` }], ...(details ? { details } : {}), isError: false, timestamp: Date.now() });
+  }
   return message.content.map((call) => call.id);
 }
 const normalCalls = (prefix, count = 5) => Array.from({ length: count }, (_, index) => ({ label: `${prefix}-${index + 1}.md` }));
@@ -68,14 +71,15 @@ try {
     const updatedAt = time([1, 3, 2][index]);
     tasks.push({ title: `Child task ${index + 1}`, task: "Inspect the parent request", expectedResult: "A concise report", references: [], sessionId: child.getSessionId(), sessionLink: internalSessionLink(workspace.id, child.getSessionId()), state: "completed", startedAt: time(0), updatedAt, finishedAt: updatedAt, result: `Completed child result ${index + 1}`, resultEntryId: result.entryId, resultLeafEntryId: leaf, resultLink: pinnedPiArkLink(internalMessageLink(workspace.id, child.getSessionId(), result.messageId), leaf), usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0 } });
   }
+  const standaloneCallId = randomUUID();
+  const run = { version: 1, id: randomUUID(), parentSessionId: parent.getSessionId(), parentLink: pinnedPiArkLink(internalMessageLink(workspace.id, parent.getSessionId(), parentSource.messageId), parentLeaf), parentLeafEntryId: parentLeaf, toolCallId: standaloneCallId, createdAt: time(0), revision: 1, model: { provider: "openai", id: "fixture" }, thinkingLevel: "off", tools: ["read", "read_pi_ark_link"], systemPromptAppend: "", tasks };
   appendCalls(parent, normalCalls("before"));
-  const standaloneCallIds = appendCalls(parent, [{ name: "subagent", label: "Standalone delegation" }]);
+  appendCalls(parent, [{ name: "subagent", id: standaloneCallId, titles: tasks.map((task) => task.title) }], { details: { [standaloneCallId]: run }, text: { [standaloneCallId]: "Delegated fixture result" } });
   appendCalls(parent, normalCalls("between"));
   appendCalls(parent, [...normalCalls("mixed-before"), { name: "subagent", label: "Mixed message delegation" }, ...normalCalls("mixed-after")]);
   appendCalls(parent, normalCalls("after"));
   appendCalls(parent, [{ name: "subagent", label: "Parallel delegation one" }, { name: "subagent", label: "Parallel delegation two" }]);
   parent.appendMessage(answer(`[Read delegated result](${tasks[0].resultLink})`));
-  const run = { version: 1, id: randomUUID(), parentSessionId: parent.getSessionId(), parentLink: pinnedPiArkLink(internalMessageLink(workspace.id, parent.getSessionId(), parentSource.messageId), parentLeaf), parentLeafEntryId: parentLeaf, toolCallId: standaloneCallIds[0], createdAt: time(0), revision: 1, model: { provider: "openai", id: "fixture" }, thinkingLevel: "off", tools: ["read", "read_pi_ark_link"], systemPromptAppend: "", tasks };
   const runDir = join(workspace.path, ".pi-ark", "subagent-runs"); await mkdir(runDir); await writeFile(join(runDir, `${run.id}.json`), JSON.stringify(run));
   const metadata = (groups = [], archived = false) => ({ pinned: false, archived, groups, updatedAt: time(0) });
   await writeFile(join(workspace.path, ".pi-ark", "sessions-meta.json"), JSON.stringify({ version: 2, groups: [{ id: "fixture-group", name: "Fixture group" }], sessions: { [parent.getSessionId()]: metadata(["fixture-group"]), [tasks[0].sessionId]: metadata(["fixture-group"]), [tasks[1].sessionId]: metadata(["fixture-group"], true), [tasks[2].sessionId]: metadata(), [archived.getSessionId()]: metadata([], true) } }));
@@ -192,7 +196,7 @@ try {
   await badge.click();
   await page.locator(".run-collapse > summary").click();
   const subagentTools = page.locator(".is-subagent-tool");
-  await expect(subagentTools).toHaveCount(4);
+  await expect(subagentTools).toHaveCount(6);
   const toggles = page.getByRole("button", { name: /^show more tool calls/ });
   await expect(toggles).toHaveCount(3);
   for (const tool of await subagentTools.all()) {
@@ -202,49 +206,45 @@ try {
   }
   const sizes = await page.evaluate(() => ({ normal: [...document.querySelectorAll(".feed-tool-details:not(.is-subagent-tool) > summary")].map((element) => element.getBoundingClientRect().height).find((height) => height > 0), subagents: [...document.querySelectorAll(".is-subagent-tool > summary")].map((element) => element.getBoundingClientRect().height) }));
   assert.ok(sizes.normal > 0, JSON.stringify(sizes));
-  assert.ok(sizes.subagents.filter((height) => Math.abs(height - sizes.normal * 2) <= 1).length === 3, JSON.stringify(sizes));
-  const delegatedCard = subagentTools.filter({ has: page.locator(".feed-tool-task", { hasText: "Child task 1" }) });
-  await expect(delegatedCard).toHaveCount(1);
-  assert.equal(((await delegatedCard.locator(".feed-tool-title").textContent()) || "").trim(), "3 tasks");
-  await delegatedCard.locator(".feed-tool-title").click();
+  assert.ok(sizes.subagents.every((height) => Math.abs(height - sizes.normal * 2) <= 1), JSON.stringify(sizes));
+  const delegatedCards = subagentTools.filter({ has: page.locator(".feed-tool-title", { hasText: /^Child task / }) });
+  await expect(delegatedCards).toHaveCount(3);
+  assert.deepEqual((await delegatedCards.locator(".feed-tool-title").allTextContents()).map((title) => title.trim()), ["Child task 1", "Child task 2", "Child task 3"]);
+  for (let index = 0; index < tasks.length; index += 1) {
+    const card = delegatedCards.nth(index);
+    await expect(card.locator(".feed-tool-status")).toHaveText("Completed");
+    const link = card.locator("summary a.feed-tool-session");
+    await expect(link).toHaveCount(1);
+    assert.ok(((await link.getAttribute("href")) || "").includes(`session=${tasks[index].sessionId}`));
+  }
+  const parallelCards = await page.locator(".is-subagent-tool").evaluateAll((elements) => elements.map((element) => element.textContent || ""));
+  assert.equal(parallelCards.filter((text) => text.includes("Parallel delegation")).length, 2, JSON.stringify(parallelCards));
+  const singleCard = subagentTools.filter({ hasText: "Mixed message delegation" });
+  assert.equal(await singleCard.locator("summary a.feed-tool-session").count(), 0, "A delegation without a child Session link keeps the header as a plain row");
+  const firstCard = delegatedCards.first();
+  const expander = firstCard.locator("summary button.feed-tool-expand");
+  await expect(expander).toHaveCount(1);
+  const headerCenter = await firstCard.locator("summary a.feed-tool-session").evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
+  const expanderCenter = await expander.evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
+  assert.ok(Math.abs(headerCenter - expanderCenter) <= 2, JSON.stringify({ headerCenter, expanderCenter }));
+  const pageUrlBeforeExpand = page.url();
+  await expander.click();
+  await expect(firstCard).toHaveAttribute("open", "");
+  await expect(delegatedCards.nth(1)).not.toHaveAttribute("open", "");
+  assert.equal(page.url(), pageUrlBeforeExpand, "Expanding a subagent card stays on the parent conversation");
+  const argumentKeys = (await firstCard.locator(".feed-tool-arguments h5").allTextContents()).map((key) => key.trim());
+  assert.deepEqual(argumentKeys, ["title", "task", "expectedResult"]);
+  await expect(firstCard.locator(".feed-tool-content")).toContainText("Completed child result 1");
+  await expect(firstCard.locator(".feed-tool-content")).not.toContainText("Completed child result 2");
+  await expander.click();
+  await expect(firstCard).not.toHaveAttribute("open", "");
+  assert.equal(page.url(), pageUrlBeforeExpand, "Collapsing a subagent card stays on the parent conversation");
+  await firstCard.locator(".feed-tool-title").click();
   await expect(page.getByRole("heading", { name: "Child task 1", exact: true }), "Clicking the subagent card opens its child Session").toHaveCount(1, { timeout: 5000 });
   assert.equal(new URL(page.url()).searchParams.get("session"), tasks[0].sessionId);
   await page.locator(".parent-agent-bar .parent-agent-title").click();
   await page.getByRole("heading", { name: "Parent subagent fixture", exact: true }).waitFor();
   await ensureRunCollapseOpen();
-  const delegatedTasks = delegatedCard.locator(".feed-tool-task");
-  await expect(delegatedTasks).toHaveCount(3);
-  const parallelCards = await page.locator(".is-subagent-tool").evaluateAll((elements) => elements.map((element) => element.textContent || ""));
-  assert.equal(parallelCards.filter((text) => text.includes("Parallel delegation")).length, 2, JSON.stringify(parallelCards));
-  assert.deepEqual((await delegatedTasks.locator("strong").allTextContents()).map((title) => title.trim()), ["Child task 1", "Child task 2", "Child task 3"]);
-  for (const taskRow of await delegatedTasks.all()) {
-    assert.equal(await taskRow.evaluate((element) => element.tagName), "A");
-    assert.match(await taskRow.getAttribute("href"), /session=/);
-    assert.match(((await taskRow.locator(".feed-tool-task-state").textContent()) || "").trim(), /^(completed|running)$/);
-  }
-  const singleCard = subagentTools.filter({ hasText: "Mixed message delegation" });
-  assert.equal(await singleCard.locator(".feed-tool-task").count(), 0);
-  assert.equal(await singleCard.locator("summary a.feed-tool-session").count(), 0, "A delegation without a child Session link keeps the header as a plain row");
-  const delegatedHeight = await delegatedCard.evaluate((element) => element.getBoundingClientRect().height);
-  const singleHeight = await singleCard.evaluate((element) => element.getBoundingClientRect().height);
-  assert.ok(delegatedHeight > singleHeight, JSON.stringify({ delegatedHeight, singleHeight, sizes }));
-  for (const row of await delegatedTasks.all()) assert.ok((await row.boundingBox()).height >= 12);
-  const sessionLink = delegatedCard.locator("summary a.feed-tool-session");
-  await expect(sessionLink).toHaveCount(1);
-  assert.match(await sessionLink.getAttribute("href"), /session=/);
-  const expander = delegatedCard.locator("summary button.feed-tool-expand");
-  await expect(expander).toHaveCount(1);
-  const headerCenter = await sessionLink.evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
-  const expanderCenter = await expander.evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
-  assert.ok(Math.abs(headerCenter - expanderCenter) <= 2, JSON.stringify({ headerCenter, expanderCenter }));
-  assert.equal(await delegatedCard.getAttribute("open"), null);
-  const pageUrlBeforeExpand = page.url();
-  await expander.click();
-  await expect(delegatedCard).toHaveAttribute("open", "");
-  assert.equal(page.url(), pageUrlBeforeExpand, "Expanding the subagent card stays on the parent conversation");
-  await expander.click();
-  await expect(delegatedCard).not.toHaveAttribute("open", "");
-  assert.equal(page.url(), pageUrlBeforeExpand, "Collapsing the subagent card stays on the parent conversation");
   for (const prefix of ["before", "between", "after"]) {
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-1\\.md$`) })).not.toBeVisible();
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-5\\.md$`) })).toBeVisible();
@@ -252,13 +252,13 @@ try {
   for (const prefix of ["mixed-before", "mixed-after"]) await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-1\\.md$`) })).toBeVisible();
   for (let index = 0; index < 3; index += 1) await toggles.first().click();
   await expect(page.getByRole("button", { name: "show fewer tool calls", exact: true })).toHaveCount(3);
-  await expect(subagentTools.locator("summary")).toHaveCount(4);
+  await expect(subagentTools.locator("summary")).toHaveCount(6);
   for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "show fewer tool calls", exact: true }).first().click();
   for (const tool of await subagentTools.all()) await expect(tool.locator("summary")).toBeVisible();
 
   phase = "child navigation and permanent composer removal";
   const listRequestsBefore = sessionListRequests;
-  await delegatedTasks.filter({ hasText: "Child task 3" }).click();
+  await delegatedCards.nth(2).locator(".feed-tool-title").click();
   assert.equal(sessionListRequests, listRequestsBefore, "An internal link to a listed Session reuses the cached Session list");
   await page.getByRole("heading", { name: "Child task 3", exact: true }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get("session"), tasks[2].sessionId);

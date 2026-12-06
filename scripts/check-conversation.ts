@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../apps/web/src/conversation.ts";
 import type { AgentMessage, ContentBlock, SubagentRun } from "../apps/web/src/types.ts";
-import { subagentCallTasks, subagentCounts, subagentFinished, subagentListItems } from "../apps/web/src/subagent-view.ts";
+import { subagentCallTasks, subagentCounts, subagentFinished, subagentListItems, subagentResultTasks, subagentStateLabel } from "../apps/web/src/subagent-view.ts";
 import { formatMessageTime } from "../apps/web/src/message-time.ts";
 
 const localMessageDate = new Date(2026, 0, 2, 3, 4, 5);
@@ -196,4 +196,12 @@ assert.deepEqual(subagentCallTasks(delegatedCall, olderRun).map((item) => [item.
 assert.deepEqual(subagentCallTasks({ arguments: { tasks: [{}, { title: "Named" }, { title: "" }] } }, undefined), [{ title: "Named" }]);
 assert.deepEqual(subagentCallTasks({ arguments: {} }, undefined), []);
 assert.deepEqual(subagentCallTasks(undefined, undefined), []);
+const delegationResultMessage = { role: "toolResult" as const, toolName: "subagent", toolCallId: "delegated", details: olderRun, content: [{ type: "text" as const, text: JSON.stringify({ runId: olderRun.id, tasks: [{ title: "Ignored" }] }) }] };
+assert.deepEqual(subagentResultTasks(delegationResultMessage).map((item) => item.sessionId), ["continued", "failed", "complete", "deleted"]);
+const textResultMessage = { role: "toolResult" as const, toolName: "subagent", toolCallId: "delegated", content: [{ type: "text" as const, text: JSON.stringify({ runId: "text-run", tasks: [{ sessionId: "from-text", title: "From text", state: "completed" }] }) }] };
+assert.deepEqual(subagentResultTasks(textResultMessage).map((item) => [item.sessionId, item.title, item.state]), [["from-text", "From text", "completed"]]);
+assert.deepEqual(subagentResultTasks({ role: "toolResult", toolName: "subagent", content: "plain text" }), []);
+assert.deepEqual(subagentResultTasks(undefined), []);
+assert.equal(subagentResultTasks({ details: { tasks: [] } }).length, 0);
+assert.deepEqual(["queued", "running", "completed", "failed", "cancelled", "interrupted"].map((state) => subagentStateLabel(state as SubagentRun["tasks"][number]["state"])), ["Queued", "Running", "Completed", "Failed", "Cancelled", "Interrupted"]);
 console.log("conversation checks passed");
