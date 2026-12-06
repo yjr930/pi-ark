@@ -360,7 +360,7 @@ Refresh 重新读取扩展目录与加载结果，然后批量刷新符合条件
 
 ### 配置的生效方式
 
-pi 加载 Global prompt 资源后加入 Global system prompt append。Pi-Ark 在创建 Session runtime 或执行 [`/reload`](#composer) 时重新读取这项设置。文件工具（`read`、`bash`、`edit` 和 `write`）在父子 Session 新建和恢复时统一启用，effective prompt preview 使用相同的文件工具。父子 Session 自带 `read_pi_ark_link`，父 Session 还自带 `subagent`，子 Session 的后续委派由父 Session 组织。
+pi 加载 Global prompt 资源后加入 Global system prompt append。Pi-Ark 在创建 Session runtime 或执行 [`/reload`](#composer) 时重新读取这项设置。文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）在父子 Session 新建和恢复时统一启用，effective prompt preview 使用相同的文件与搜索工具。父子 Session 自带 `read_pi_ark_link`，父 Session 还自带 `subagent`，子 Session 的后续委派由父 Session 组织。
 
 保存 Skill 选择、修改 MCP server 的启用状态或点击 Extensions 的 Refresh 后，Server 批量更新符合条件的空闲 Session。正在运行的 Session 继续使用当前资源。新建 Session 使用最新资源。
 

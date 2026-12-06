@@ -10,7 +10,7 @@ Pi-Ark 不解析 pi CLI 文本，也不为每条 message 启动独立 pi process
 
 Pi-Ark 使用以下公开 API：
 
-- `createAgentSession(...)`：按 Workspace cwd、SessionManager、tools 和 ResourceLoader 创建 runtime，统一启用文件工具（`read`、`bash`、`edit` 和 `write`），并通过 `customTools` 为父子 Session 注册 `read_pi_ark_link`，为父 Session 注册 `subagent`。
+- `createAgentSession(...)`：按 Workspace cwd、SessionManager、tools 和 ResourceLoader 创建 runtime，统一启用文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`），并通过 `customTools` 为父子 Session 注册 `read_pi_ark_link`，为父 Session 注册 `subagent`。`grep` 与 `find` 分别调用 ripgrep（`rg`）与 fd，fd 缺失时 SDK 在首次调用时下载；这三个搜索工具启用后，SDK 不再生成 `Use bash for file operations like ls, rg, find` 这条通用规则。
 - `SessionManager.create(cwd, sessionDir)`：在 Workspace state directory 中创建持久化 Session。
 - `SessionManager.list(cwd, sessionDir)`：列出 Workspace Session。
 - `SessionManager.open(path, sessionDir)`：恢复 JSONL Session。
@@ -57,7 +57,7 @@ Pi-Ark 使用 `DefaultResourceLoader` 组合以下内容：
 - Skills 和其他 pi resources。
 - Global preferences 中的 system prompt append。
 
-Global preview 与实际 runtime 共用 ResourceLoader 创建流程，并使用统一启用的文件工具（`read`、`bash`、`edit` 和 `write`），通过临时 AgentSession 的 `systemPrompt` 读取 complete effective prompt。Loader 显式选择 Global `SYSTEM.md` 与 `APPEND_SYSTEM.md`，并使用 `appendSystemPromptOverride` 在 Global append resources 后面追加共享内容。Workspace 的 AGENTS.md 保持为项目上下文。
+Global preview 与实际 runtime 共用 ResourceLoader 创建流程，并使用统一启用的文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`），通过临时 AgentSession 的 `systemPrompt` 读取 complete effective prompt。Loader 显式选择 Global `SYSTEM.md` 与 `APPEND_SYSTEM.md`，并使用 `appendSystemPromptOverride` 在 Global append resources 后面追加共享内容。Workspace 的 AGENTS.md 保持为项目上下文。
 
 pi SDK 的 `session.systemPrompt` 提供 runtime 根据会话资源生成的有效指令。模型请求还携带当前活动工具的定义，工具注册和 MCP 连接由 runtime 管理。修改提示词文本会更新指令。刷新工具还需要重新读取资源，并按当前扩展重新计算创建 `AgentSession` 时的工具允许名单。
 
@@ -89,7 +89,7 @@ Web 和工具共用内部链接解析、完整活动分支的 display projection
 
 ## Subagent 的 SDK 集成
 
-Pi-Ark 通过 `defineTool()` 注册 `subagent`，并复用进程内的 `createAgentSession()` 为委派任务创建持久化的子 Session。任务使用独立的 SessionManager 与消息上下文，模型、thinking level 和 Global system prompt append 取自父 Session 的当次配置。父子 Session 在新建和恢复时统一启用文件工具（`read`、`bash`、`edit` 和 `write`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent`。委派快照保留当次配置的 `tools` 字段作为记录，恢复时使用统一启用的文件工具列表。进行中的创建与恢复共享同一个 Promise，WebSocket 打开子 Session 时复用已有 runtime。
+Pi-Ark 通过 `defineTool()` 注册 `subagent`，并复用进程内的 `createAgentSession()` 为委派任务创建持久化的子 Session。任务使用独立的 SessionManager 与消息上下文，模型、thinking level 和 Global system prompt append 取自父 Session 的当次配置。父子 Session 在新建和恢复时统一启用文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent`。委派快照保留当次配置的 `tools` 字段作为记录，恢复时使用统一启用的文件与搜索工具列表。进行中的创建与恢复共享同一个 Promise，WebSocket 打开子 Session 时复用已有 runtime。
 
 工具等待各任务的 `AgentSession.prompt()` 结束，通过工具的 `onUpdate` 回调发送进度，并在返回正文中提供 `sessionId`、结果摘录与来源链接。再次委派通过可选的任务 `sessionId` 取得当前父 Session 已有的子 Session，复用其 AgentSession 与 SessionManager；该子 Session 沿用自身的配置与历史上下文，每轮委派分别保存结果链接。用量通过 `getSessionStats()` 在本轮 prompt 前后的累计差值取得。
 

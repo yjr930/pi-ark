@@ -35,7 +35,7 @@ import { createResourceLoader as createWorkspaceResourceLoader } from "./resourc
 import { extensionToolNames } from "./extensions.js";
 export { buildSessionDisplayMessages, MAX_SESSION_MESSAGES, sessionMessageId } from "./session-display.js";
 
-const FILE_TOOLS = ["read", "bash", "edit", "write"] as const;
+const FILE_TOOLS = ["read", "bash", "edit", "write", "ls", "grep", "find"] as const;
 type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 type QueueItemMode = "steering" | "followUp";

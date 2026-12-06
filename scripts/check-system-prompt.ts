@@ -74,7 +74,8 @@ const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src
     assert.deepEqual((await config.loadGlobalPreferences()).agent, { systemPrompt: { append: "Shared instructions" } });
     for (const target of [workspace, otherWorkspace]) {
       const preview = await service.getGlobalSystemPrompt(target);
-      for (const tool of ["read", "bash", "edit", "write", "read_pi_ark_link", "subagent", "question", "question_background"]) assert.match(preview.content, new RegExp(`\\b${tool}\\b`));
+      for (const tool of ["read", "bash", "edit", "write", "ls", "grep", "find", "read_pi_ark_link", "subagent", "question", "question_background"]) assert.match(preview.content, new RegExp(`\\b${tool}\\b`));
+      assert.equal(preview.content.includes("Use bash for file operations like ls, rg, find"), false);
       assert.match(preview.content, /Shared instructions/);
     }
   }

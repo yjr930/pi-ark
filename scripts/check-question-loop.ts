@@ -182,7 +182,7 @@ try {
   }
 
   // Subagent sessions never expose the question tools.
-  const childTools = ["read", "bash", "edit", "write", "read_pi_ark_link", "webfetch"];
+  const childTools = ["read", "bash", "edit", "write", "ls", "grep", "find", "read_pi_ark_link", "webfetch"];
   assert.deepEqual(["question", "question_background"].filter((name) => childTools.includes(name)), []);
   console.log("Question tool loop checks passed");
 } finally {
