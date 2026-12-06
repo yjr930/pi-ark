@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID, scryptSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -10,6 +10,7 @@ import { chromium, expect } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { memoryMessageSource } from "../apps/server/dist/agent-tools/memory.js";
 import { WorkspaceMemory } from "../apps/server/dist/workspace-memory.js";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const temporary = resolve(".tmp");
 const screenshots = join(temporary, "screenshots", "memory");
@@ -470,5 +471,5 @@ try {
     processServer.kill();
     await once(processServer, "exit");
   }
-  await rm(dir, { recursive: true, force: true });
+  await cleanupTmpDirectory(dir);
 }

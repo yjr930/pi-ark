@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, parse, relative } from "node:path";
 import { mock } from "node:test";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const nativePlatform = process.platform;
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -122,5 +123,5 @@ try {
   console.log("file checks passed");
 } finally {
   Object.defineProperty(process, "platform", platformDescriptor);
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

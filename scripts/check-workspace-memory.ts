@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import Fastify from "fastify";
 import { MEMORY_PROACTIVE_PROMPT } from "../apps/server/src/agent-tools/memory-prompt.ts";
@@ -9,6 +9,7 @@ import { internalMessageLink, pinnedPiArkLink } from "../apps/server/src/interna
 import { registerMemoryRoutes } from "../apps/server/src/memory-routes.ts";
 import { WorkspaceMemory, type MemoryDraft, type MemoryMessageSource } from "../apps/server/src/workspace-memory.ts";
 import { WorkspaceService } from "../apps/server/src/workspaces.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temporary = resolve(".tmp");
 await mkdir(temporary, { recursive: true });
@@ -382,5 +383,5 @@ try {
   await checkMemorySettings();
   console.log("workspace memory storage and settings checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { resolveFileLinks } from "../apps/server/src/file-links.ts";
 import { WorkspaceService } from "../apps/server/src/workspaces.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temporaryRoot = fileURLToPath(new URL("../.tmp/", import.meta.url));
 await mkdir(temporaryRoot, { recursive: true });
@@ -170,5 +171,5 @@ try {
 
   console.log("file-link checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

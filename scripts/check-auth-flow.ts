@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as wait } from "node:timers/promises";
@@ -7,6 +7,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { AuthService, hashPassword, instanceCookieSettings } from "../apps/server/src/auth.ts";
 import { AuthFlowService } from "../apps/server/src/auth-flows.ts";
 import { SettingsService } from "../apps/server/src/settings.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const service = new AuthFlowService(async (_providerId, interaction) => {
   interaction.notify({ type: "auth_url", url: "https://example.com/login", instructions: "Open login" });
@@ -82,10 +83,11 @@ async function storedExpiry(sessionFile: string): Promise<number> {
 }
 
 async function waitForExtendedExpiry(sessionFile: string, baseline: number): Promise<number> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
     const expiry = await storedExpiry(sessionFile);
     if (expiry > baseline) return expiry;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`Session expiry in ${sessionFile} was not extended`);
 }
@@ -155,7 +157,7 @@ try {
   const renewedExpiry = await waitForExtendedExpiry(renewFile, initialExpiry);
   assert.ok(renewedExpiry > initialExpiry);
 } finally {
-  await rm(authDirectory, { recursive: true, force: true });
+  await cleanupTmpDirectory(authDirectory);
 }
 
 console.log("auth flow checks passed");

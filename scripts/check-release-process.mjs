@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createReleaseProcess, main, parseArgs, readRunningSource, verifyPublishedRelease } from "./release-process.mjs";
 import * as candidateHelper from "./release-candidate.mjs";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const exec = promisify(execFile);
 const project = resolve(import.meta.dirname, "..");
@@ -653,6 +654,6 @@ try {
   assert.equal((await process.publish({ version: refreshVersion })).success, true);
   assert.deepEqual(await snapshotMain(), before);
 } finally {
-  await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await cleanupTmpDirectory(temporary);
 }
 console.log("Release process checks passed");

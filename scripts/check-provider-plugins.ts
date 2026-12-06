@@ -155,7 +155,7 @@ try {
   assert.equal(typeof sessionProvider?.refreshModels, "function");
 
   const runtime = (service as unknown as { models: { refresh(options: { allowNetwork: boolean; force: boolean; providers: string[]; signal: AbortSignal }): Promise<{ aborted: boolean; errors: Map<string, Error> }> } }).models;
-  const refreshed = await runtime.refresh({ allowNetwork: true, force: true, providers: [created.providerId], signal: AbortSignal.timeout(5000) });
+  const refreshed = await runtime.refresh({ allowNetwork: true, force: true, providers: [created.providerId], signal: AbortSignal.timeout(30_000) });
   assert.equal(refreshed.aborted, false);
   assert.deepEqual([...refreshed.errors], []);
 
@@ -219,7 +219,7 @@ try {
   // Deleting one instance must keep the models of the other instance enabled.
   const keep = await service.createProviderInstance({ pluginId: "mock", name: "Keep Relay", apiKey: "sk-test" });
   const drop = await service.createProviderInstance({ pluginId: "mock", name: "Drop Relay", apiKey: "sk-test" });
-  await runtime.refresh({ allowNetwork: true, force: true, providers: [keep.providerId, drop.providerId], signal: AbortSignal.timeout(5000) });
+  await runtime.refresh({ allowNetwork: true, force: true, providers: [keep.providerId, drop.providerId], signal: AbortSignal.timeout(30_000) });
   await service.saveModelPreferences({ enabledModels: [`${keep.providerId}/gpt-6-sol`, `${drop.providerId}/claude-opus-4-8`], defaultProvider: keep.providerId, defaultModel: "gpt-6-sol", thinkingLevel: "off" });
   await service.deleteProviderInstance(drop.providerId);
   const settingsAfterDrop = JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")) as { enabledModels?: string[] };

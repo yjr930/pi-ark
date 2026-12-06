@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,6 +11,7 @@ import { chromium, expect } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { buildSessionDisplayMessages } from "../apps/server/dist/session-display.js";
 import { internalMessageLink, internalSessionLink, pinnedPiArkLink } from "../apps/server/dist/internal-links.js";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-subagent-ui-"));
 const home = join(directory, "home");
@@ -478,5 +479,5 @@ try {
 } finally {
   await browser?.close();
   if (server && server.exitCode === null) { const exited = once(server, "exit"); server.kill("SIGTERM"); const timer = setTimeout(() => server.kill("SIGKILL"), 5000); await exited; clearTimeout(timer); }
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

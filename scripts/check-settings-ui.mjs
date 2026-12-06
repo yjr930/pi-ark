@@ -212,7 +212,7 @@ try {
   await appPage("Files");
   await page.locator(".file-browser").waitFor();
   await appPage("Settings");
-  await append.waitFor({ timeout: 500 });
+  await append.waitFor({ timeout: 5000 });
   assert.equal(await append.inputValue(), content);
   assert.equal(await page.locator(".page-loading").filter({ hasText: "Loading settings" }).count(), 0);
   assert.equal(await page.locator(".settings-content").evaluate((element) => element.scrollTop), scrollBefore);

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { readBuildSource, verifyBuildSource } from "./release-source.mjs";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const exec = promisify(execFile);
 const base = resolve(import.meta.dirname, "../.tmp/release-source-check");
@@ -43,6 +44,6 @@ try {
   await mkdir(join(directory, "nested"));
   await assert.rejects(readBuildSource(join(directory, "nested")), /Git checkout directory/);
 } finally {
-  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await cleanupTmpDirectory(directory);
 }
 console.log("Release source checks passed");

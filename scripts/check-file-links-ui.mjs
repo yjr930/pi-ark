@@ -4,6 +4,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 // 运行：PI_ARK_CHECK_URL=https://127.0.0.1:31416/pi-ark/ PI_ARK_CHECK_WORKSPACE="$PWD/.tmp/file-links-workspace" node scripts/check-file-links-ui.mjs
 // URL 应指向父进程启动的隔离服务，Workspace 应指向该服务已注册的临时目录。
@@ -577,7 +578,7 @@ try {
     if (session.path) await rm(session.path, { force: true });
   }
   await browser?.close();
-  await rm(fixtureDirectory, { recursive: true, force: true });
-  await rm(temporaryDirectory, { recursive: true, force: true });
+  await cleanupTmpDirectory(fixtureDirectory);
+  await cleanupTmpDirectory(temporaryDirectory);
 }
 if (failure) throw failure;

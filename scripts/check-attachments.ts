@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveAttachments } from "../apps/server/src/attachments.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const workspacePath = await mkdtemp(join(tmpdir(), "pi-ark-attachments-"));
 try {
@@ -19,5 +20,5 @@ try {
   assert.ok(saved.every((attachment) => attachment.path.startsWith(join(workspacePath, ".pi-ark", "attachments", "session-check"))));
   console.log("attachment checks passed");
 } finally {
-  await rm(workspacePath, { recursive: true, force: true });
+  await cleanupTmpDirectory(workspacePath);
 }

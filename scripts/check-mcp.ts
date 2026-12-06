@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temporaryRoot = join(process.cwd(), ".tmp");
 await mkdir(temporaryRoot, { recursive: true });
@@ -155,5 +156,5 @@ try {
   assert.equal(["not-installed", "installing", "installed", "failed"].includes(browser.state), true);
   console.log("MCP checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

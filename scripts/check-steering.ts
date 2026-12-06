@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type ContentB
 import { buildConversationSegments } from "../apps/web/src/conversation.ts";
 import { STEERING_MESSAGE_TYPE } from "../apps/server/src/session-display.ts";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-steering-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -97,5 +98,5 @@ try {
   console.log("Steering delivery, conversation segmentation, and reload activity checks passed");
 } finally {
   await agents.dispose();
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

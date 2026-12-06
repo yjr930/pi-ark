@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
@@ -7,6 +7,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { applyAssistantUpdate, mergeAgentSnapshot, type AssistantUpdate } from "../apps/web/src/streaming.ts";
 import type { AgentMessage, AgentSnapshot } from "../apps/web/src/types.ts";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-streaming-"));
 const workspace = { id: "streaming", name: "Streaming checks", path: join(directory, "workspace") };
@@ -28,6 +29,19 @@ function message(content: AssistantMessage["content"] = []): AssistantMessage {
 async function waitFor(predicate: () => boolean, description: string) {
   const deadline = Date.now() + 20000;
   while (!predicate()) { if (Date.now() > deadline) throw new Error(`Timed out: ${description}`); await new Promise((resolve) => setTimeout(resolve, 10)); }
+}
+
+// Scheduled snapshots flush on a timer after the run settles, so teardown of the message list waits for silence instead of a fixed pause.
+async function waitForQuietMessages(messages: unknown[], description: string): Promise<void> {
+  const deadline = Date.now() + 20000;
+  let count = -1;
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (messages.length !== count) { count = messages.length; quietSince = Date.now(); continue; }
+    if (Date.now() - quietSince >= 500) return;
+  }
+  throw new Error(`Timed out: ${description}`);
 }
 
 const settings = { getSessionModelConfiguration: async () => ({ model, scopedModels: [] }), getModelContextWindow: () => model.contextWindow, resolveModel: async () => model, getModelPresets: async () => defaultModelPresetSettings() };
@@ -112,8 +126,9 @@ try {
   resume();
   await running;
   await waitFor(() => socketMessages.some((item) => item.type === "agent-event" && item.event?.type === "agent_settled"), "the fixture run settled");
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitFor(() => lateMessages.some((item) => item.type === "agent-event" && item.event?.kind === "text_delta"), "the late client receives compact text updates");
   assert.equal(lateMessages.some((item) => item.type === "agent-event" && item.event?.kind === "text_delta"), true, "the late client keeps receiving compact updates");
+  await waitForQuietMessages(socketMessages, "the settled run stops delivering socket messages");
   const legacySnapshots = legacyMessages.filter((item) => item.type === "snapshot").map((item) => item.session as AgentSnapshot);
   assert.equal(legacySnapshots.every((snapshot) => snapshot.messageSliceOffset === undefined), true, "a client without the stream version receives full snapshots");
   const lastLegacy = legacySnapshots.at(-1)!;
@@ -219,5 +234,5 @@ try {
   console.log("streaming checks passed");
 } finally {
   await agents.dispose().catch(() => undefined);
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

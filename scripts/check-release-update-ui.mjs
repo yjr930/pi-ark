@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { scryptSync } from "node:crypto";
 import { promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const artifact = resolve(process.argv[2] || ".");
 const directory = await mkdtemp(join(process.env.TMPDIR || "/tmp", "pi-ark-release-ui-"));
@@ -133,5 +134,5 @@ try {
   server?.kill("SIGTERM");
   await new Promise((done) => setTimeout(done, 500));
   if (server && server.exitCode === null) server.kill("SIGKILL");
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

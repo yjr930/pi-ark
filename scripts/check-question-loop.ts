@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ContentBlock, type Model } from "@earendil-works/pi-ai";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-question-loop-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -187,5 +188,5 @@ try {
   console.log("Question tool loop checks passed");
 } finally {
   await agents.dispose();
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await cleanupTmpDirectory(directory);
 }

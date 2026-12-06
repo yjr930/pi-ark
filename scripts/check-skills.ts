@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temporaryRoot = join(process.cwd(), ".tmp");
 await mkdir(temporaryRoot, { recursive: true });
@@ -153,5 +154,5 @@ try {
   assert.deepEqual(await loadSkillSelection(), selection);
   console.log("skill checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-system-prompt-"));
 const arkHome = join(directory, "home");
@@ -104,4 +105,4 @@ const { DEFAULT_DELETE_COMMAND_DENY_MESSAGE } = await import("../apps/server/src
   assert.equal((await service.getGlobalSystemPrompt(workspace)).content.includes("Workspace project instructions for the system prompt check."), false, "The message mode must keep the workspace AGENTS.md out of the system prompt");
   await assert.rejects(config.saveGlobalProjectInstructions({ mode: "system", append: "x".repeat(20001) }), /20000 characters/);
   console.log("global configuration and system prompt checks passed");
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally { await cleanupTmpDirectory(directory); }

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { chromium, expect as playwrightExpect, request } from "@playwright/test";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 // Run against an isolated HTTPS instance whose service account can access PI_ARK_CHECK_WORKSPACE.
 // This check registers its own child Workspaces and only removes the directories it created.
@@ -766,7 +767,7 @@ try {
     if (originalTerminalSettings) try { await api("api/settings/terminal", "PUT", originalTerminalSettings); } catch (error) { cleanupErrors.push(error); }
     await apiContext.dispose().catch((error) => cleanupErrors.push(error));
   }
-  if (fixtureDirectory) await rm(fixtureDirectory, { recursive: true, force: true }).catch((error) => cleanupErrors.push(error));
+  if (fixtureDirectory) await cleanupTmpDirectory(fixtureDirectory).catch((error) => cleanupErrors.push(error));
 }
 if (cleanupErrors.length) throw new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], "Terminal UI check/cleanup failed");
 if (failure) throw failure;

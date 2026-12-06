@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AgentService as SessionService } from "../apps/server/src/agents.ts";
 import type { SettingsService } from "../apps/server/src/settings.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-project-instructions-"));
 const home = join(directory, "home");
@@ -82,13 +83,16 @@ try {
   assert.equal(renderProjectInstructions([], "  Extra rules.  "), `No project instruction files were found for this session (AGENTS.override.md, AGENTS.md, CLAUDE.md family).\n\nAdditional instructions from the user's settings:\nExtra rules.`);
 
   // The workspace file is scanned through the SDK discovery and summarized for the settings page.
+  // Ancestor instruction files (such as this repository's own AGENTS.md when the fixture lives under .tmp) are part of the scan result, so these assertions scope to the fixture workspace.
+  const insideWorkspace = (path: string) => {
+    const value = relative(workspace.path, path);
+    return value !== "" && !value.startsWith("..") && !isAbsolute(value);
+  };
   const scanned = scanInstructionFiles(workspace.path);
-  assert.equal(scanned.length, 1);
-  assert.equal(scanned[0].path, join(workspace.path, "AGENTS.md"));
-  assert.equal(scanned[0].content, instructionText);
+  assert.deepEqual(scanned.filter((file) => insideWorkspace(file.path)).map((file) => file.path), [join(workspace.path, "AGENTS.md")]);
+  assert.equal(scanned.find((file) => file.path === join(workspace.path, "AGENTS.md"))?.content, instructionText);
   const renderedWorkspace = projectInstructionsContent(workspace, { mode: "message", append: "Fixture append." });
-  assert.equal(renderedWorkspace.files.length, 1);
-  assert.deepEqual(renderedWorkspace.files[0], { path: join(workspace.path, "AGENTS.md"), characters: instructionText.length, empty: false });
+  assert.deepEqual(renderedWorkspace.files.filter((file) => insideWorkspace(file.path)), [{ path: join(workspace.path, "AGENTS.md"), characters: instructionText.length, empty: false }]);
   assert.ok(renderedWorkspace.content.includes(instructionText));
   assert.ok(renderedWorkspace.content.endsWith("Additional instructions from the user's settings:\nFixture append."));
 
@@ -150,5 +154,5 @@ try {
   console.log("project instructions checks passed (settings, rendering, system prompt delivery, message injection, fork, and display projection).");
 } finally {
   try { await agents?.dispose(); }
-  finally { await rm(directory, { recursive: true, force: true }); }
+  finally { await cleanupTmpDirectory(directory); }
 }

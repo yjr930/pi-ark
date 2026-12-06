@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const exec = promisify(execFile);
 const base = resolve(import.meta.dirname, "../.tmp/ci-command-check");
@@ -27,6 +28,6 @@ try {
   const records = await Promise.all(logs.map((name) => readFile(join(temporary, "dist/native-ci", name), "utf8")));
   assert.ok(records.some((text) => text.includes("fixture pending") && text.includes("Command timed out after 2000 ms")));
 } finally {
-  await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await cleanupTmpDirectory(temporary);
 }
 console.log("CI command diagnostics checks passed");
