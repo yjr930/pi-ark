@@ -166,13 +166,16 @@ try {
 
   const cachePath = join(agentDir, "provider-model-cache.json");
   let modelCache: { instances: Record<string, { models: Array<{ id: string }> }> } | undefined;
-  for (let attempt = 0; attempt < 40 && !modelCache; attempt += 1) {
+  const cacheDeadline = Date.now() + 10_000;
+  while (Date.now() < cacheDeadline) {
     try {
       const parsed = JSON.parse(await readFile(cachePath, "utf8")) as NonNullable<typeof modelCache>;
-      if (parsed.instances[created.providerId]) modelCache = parsed;
-    } catch {
-      await new Promise((resolveTimer) => setTimeout(resolveTimer, 25));
-    }
+      if (parsed.instances[created.providerId]) {
+        modelCache = parsed;
+        break;
+      }
+    } catch {}
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 50));
   }
   assert.deepEqual(modelCache?.instances[created.providerId]?.models.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
 
