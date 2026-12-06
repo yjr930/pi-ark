@@ -123,7 +123,7 @@ Tool item 在没有已保存 disclosure 状态时默认关闭；active Running �
 
 连续的工具调用按可见内容分组，默认保留最后 3 个 tool call；较早的调用通过 `show more tool calls (N)` 与 `show fewer tool calls` 展开或折叠，N 是被折叠调用的数量。一个 message 中的多个调用分别计数。Hide reasoning 开启后，分组会跳过隐藏的 thinking block，包括只包含 thinking 的独立 message，因此这些内容前后的连续调用归入同一分组。可见的 Reasoning、普通正文、图片、Compact、branch summary 和独立结果继续中断分组，含普通正文或图片的 message 保持原有显示。分组保留原始 message 与 permalink，展开状态随 Session UI cache 保留，较早调用的 permalink target 会在首次访问时展开对应分组。
 
-`subagent` tool 使用普通 tool row 2 倍的最小高度。summary 第一行显示分支 logo、`subagent` 文字、任务标题与状态；一次委派多个任务时，标题显示任务数量，summary 在下方为每个任务各显示一行标题与状态，任务行是指向对应子 Session 的链接；只有一个任务且已有子 Session 链接时，第一行右侧显示打开子会话的图标链接。点击 summary 的其余位置展开工具参数与结果。`subagent` tool 独立于连续 tool call 的分组显示。包含 `subagent` 调用的 message 中断前后普通调用的连续分组，同一 message 中的混合调用按原顺序保留，同一 message 中的多个 `subagent` 调用各自显示一张卡片。
+`subagent` tool 使用普通 tool row 2 倍的最小高度。summary 第一行的分支 logo、`subagent` 文字、任务标题与状态组成打开子会话的链接，链接到该次委派的第一个子 Session；一次委派多个任务时，标题显示任务数量，summary 在下方为每个任务各显示一行标题与状态，任务行分别链接到对应的子 Session。第一行右侧的展开按钮切换工具参数与结果的显示。子会话链接尚未到达时，第一行显示为普通行，展开按钮照常可用。`subagent` tool 独立于连续 tool call 的分组显示。包含 `subagent` 调用的 message 中断前后普通调用的连续分组，同一 message 中的混合调用按原顺序保留，同一 message 中的多个 `subagent` 调用各自显示一张卡片。
 
 Compact 的收起高度为普通 tool row 的 3 倍。收起时显示 Duration、Before、After、System prompt、Summary、Retained 和 Saved；After 与各组成的 token 用量使用 pi SDK 估算，并以 `≈` 标记。展开后显示 source Message ID、内部链接、压缩触发原因、生成摘要的 input/output token 用量，以及 pi 保存的 Markdown summary。耗时来自 Server 对后续压缩事件的记录。历史字段使用已有记录展示，空字段显示 `—`；System prompt 尚未记录时，After 显示已知部分并附加 `+ system`。compact 前的原始会话继续通过 earlier message 分页展示。
 

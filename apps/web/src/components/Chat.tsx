@@ -1,6 +1,6 @@
 import { FormEvent, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ClipboardEvent as ReactClipboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
 import { api, websocketUrl } from "../api";
 import { connectionWatchdogIntervalMs, isConnectionStale, reconnectDelay } from "../connection-retry";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../conversation";
@@ -277,14 +277,18 @@ function SubagentTaskRow({ task }: { task: SubagentCallTask }) {
 }
 
 /** Every task of one `subagent` call stays visible: one row per delegated child Session. */
-function SubagentToolSummary({ tasks, title, status }: { tasks: SubagentCallTask[]; title: string; status: string }) {
+function SubagentToolSummary({ tasks, title, status, open, onToggle }: { tasks: SubagentCallTask[]; title: string; status: string; open: boolean; onToggle: () => void }) {
+  const header = <>
+    <span className="feed-tool-logo"><GitFork size={15} /></span>
+    <strong>subagent</strong>
+    <code className="feed-tool-title" title={title}>{title}</code>
+    <span className="feed-tool-status">{status}</span>
+  </>;
+  const first = tasks[0];
   return <span className="feed-tool-split">
     <span className="feed-tool-subagent-head">
-      <span className="feed-tool-logo"><GitFork size={15} /></span>
-      <strong>subagent</strong>
-      <code className="feed-tool-title" title={title}>{title}</code>
-      {tasks.length === 1 && tasks[0].sessionLink && <SessionReference link={tasks[0].sessionLink} leafEntryId={tasks[0].resultLeafEntryId} className="feed-tool-jump feed-tool-open" title={`Open subagent session: ${tasks[0].title}`}><ArrowUpRight size={13} /></SessionReference>}
-      <span className="feed-tool-status">{status}</span>
+      {first?.sessionLink ? <SessionReference link={first.sessionLink} leafEntryId={first.resultLeafEntryId} className="feed-tool-session feed-tool-jump" title={`Open subagent session: ${first.title}`}>{header}</SessionReference> : <span className="feed-tool-session">{header}</span>}
+      <button type="button" className="feed-tool-expand" aria-expanded={open} title={open ? "Hide tool details" : "Show tool details"} onClick={(event) => { event.preventDefault(); onToggle(); }}>{open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
     </span>
     {tasks.length > 1 && <span className="feed-tool-tasks">{tasks.map((task, index) => <SubagentTaskRow task={task} key={index} />)}</span>}
   </span>;
@@ -330,7 +334,7 @@ function ToolFeedItem({ call, callTimestamp, result, summaryMessage, messageId, 
   </div>;
   return <div className="feed-tool-item">
     {resultMessageId && <span id={`message-${resultMessageId}`} data-message-id={resultMessageId} data-message-role="toolResult" data-entry-id={result?.entryId} className="message-inline-anchor" />}
-    <details open={open} onToggle={(event) => { if (event.currentTarget.open !== open) onDisclosureChange(stateKey, event.currentTarget.open); }} className={`feed-tool-details ${statusClass} ${isCompaction ? "is-compaction" : ""} ${isSubagentTool ? "is-subagent-tool" : ""} ${target ? "permalink-target" : ""}`}><summary onClick={(event) => { if ((event.target as Element).closest(".feed-tool-jump")) event.preventDefault(); }}>{isSubagentTool && !isSummary ? <SubagentToolSummary tasks={subagentTasks} title={subagentTitle} status={status} /> : <><span className="feed-tool-logo">{isSummary ? <Archive size={15} /> : <Wrench size={15} />}</span>{isCompaction && summaryMessage ? <CompactOverview message={summaryMessage} /> : <><strong className={labelClass} title={labelClass ? name : undefined}>{name}</strong>{!showsCodemodeTools && <code title={preview}>{preview}</code>}</>}<span className="feed-tool-status">{status}</span></>}</summary><div className="feed-tool-content"><MessageSourceLinks sources={sources} onCopyLink={onCopyLink} />{call && <section><strong>Arguments</strong><div className="feed-tool-arguments">{Object.entries(call.arguments || {}).length > 0 ? Object.entries(call.arguments || {}).map(([key, value]) => <div key={key}><h5>{key}</h5><pre>{formatToolArgumentValue(value)}</pre></div>) : <p>No arguments</p>}</div></section>}{result && <section><strong>Result</strong><div>{blocks(result.content).map((block, index) => {
+    <details open={open} onToggle={(event) => { if (event.currentTarget.open !== open) onDisclosureChange(stateKey, event.currentTarget.open); }} className={`feed-tool-details ${statusClass} ${isCompaction ? "is-compaction" : ""} ${isSubagentTool ? "is-subagent-tool" : ""} ${target ? "permalink-target" : ""}`}><summary onClick={(event) => { if ((event.target as Element).closest(".feed-tool-jump")) event.preventDefault(); }}>{isSubagentTool && !isSummary ? <SubagentToolSummary tasks={subagentTasks} title={subagentTitle} status={status} open={open} onToggle={() => onDisclosureChange(stateKey, !open)} /> : <><span className="feed-tool-logo">{isSummary ? <Archive size={15} /> : <Wrench size={15} />}</span>{isCompaction && summaryMessage ? <CompactOverview message={summaryMessage} /> : <><strong className={labelClass} title={labelClass ? name : undefined}>{name}</strong>{!showsCodemodeTools && <code title={preview}>{preview}</code>}</>}<span className="feed-tool-status">{status}</span></>}</summary><div className="feed-tool-content"><MessageSourceLinks sources={sources} onCopyLink={onCopyLink} />{call && <section><strong>Arguments</strong><div className="feed-tool-arguments">{Object.entries(call.arguments || {}).length > 0 ? Object.entries(call.arguments || {}).map(([key, value]) => <div key={key}><h5>{key}</h5><pre>{formatToolArgumentValue(value)}</pre></div>) : <p>No arguments</p>}</div></section>}{result && <section><strong>Result</strong><div>{blocks(result.content).map((block, index) => {
       if (block.type === "text") return block.text ? <Markdown source={block.text} className="message-markdown" onImageOpen={onImageOpen} key={index} /> : null;
       if (block.type === "image" && block.data && block.mimeType) { const source = `data:${block.mimeType};base64,${block.data}`; return <button type="button" className="message-image-button" onClick={() => onImageOpen(source, "Tool result image")} key={index}><img className="message-image" src={source} alt="Tool result" /></button>; }
       return null;

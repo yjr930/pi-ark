@@ -139,6 +139,12 @@ try {
     await expect(page.locator(".sticky-user-label")).toContainText(userRole);
     await expect(page.locator(".conversation-sticky-user > button")).toHaveAttribute("aria-label", new RegExp(`^Go to ${userRole} message`));
   }
+  async function ensureRunCollapseOpen() {
+    const collapse = page.locator(".run-collapse").first();
+    await expect(collapse).toHaveCount(1);
+    if (!(await collapse.evaluate((element) => element.open))) await collapse.locator("summary").click();
+    await expect(collapse).toHaveAttribute("open", "");
+  }
   async function expectBadgeBeforeStatus(container) {
     const position = await page.locator(container).evaluate((element) => {
       const badge = element.querySelector(".subagent-badge").getBoundingClientRect();
@@ -199,8 +205,13 @@ try {
   assert.ok(sizes.subagents.filter((height) => Math.abs(height - sizes.normal * 2) <= 1).length === 3, JSON.stringify(sizes));
   const delegatedCard = subagentTools.filter({ has: page.locator(".feed-tool-task", { hasText: "Child task 1" }) });
   await expect(delegatedCard).toHaveCount(1);
-  assert.equal(await delegatedCard.locator(".feed-tool-divider").count(), 0);
   assert.equal(((await delegatedCard.locator(".feed-tool-title").textContent()) || "").trim(), "3 tasks");
+  await delegatedCard.locator(".feed-tool-title").click();
+  await expect(page.getByRole("heading", { name: "Child task 1", exact: true }), "Clicking the subagent card opens its child Session").toHaveCount(1, { timeout: 5000 });
+  assert.equal(new URL(page.url()).searchParams.get("session"), tasks[0].sessionId);
+  await page.locator(".parent-agent-bar .parent-agent-title").click();
+  await page.getByRole("heading", { name: "Parent subagent fixture", exact: true }).waitFor();
+  await ensureRunCollapseOpen();
   const delegatedTasks = delegatedCard.locator(".feed-tool-task");
   await expect(delegatedTasks).toHaveCount(3);
   const parallelCards = await page.locator(".is-subagent-tool").evaluateAll((elements) => elements.map((element) => element.textContent || ""));
@@ -213,13 +224,27 @@ try {
   }
   const singleCard = subagentTools.filter({ hasText: "Mixed message delegation" });
   assert.equal(await singleCard.locator(".feed-tool-task").count(), 0);
-  assert.equal(await singleCard.locator(".feed-tool-open").count(), 0);
+  assert.equal(await singleCard.locator("summary a.feed-tool-session").count(), 0, "A delegation without a child Session link keeps the header as a plain row");
   const delegatedHeight = await delegatedCard.evaluate((element) => element.getBoundingClientRect().height);
   const singleHeight = await singleCard.evaluate((element) => element.getBoundingClientRect().height);
   assert.ok(delegatedHeight > singleHeight, JSON.stringify({ delegatedHeight, singleHeight, sizes }));
   for (const row of await delegatedTasks.all()) assert.ok((await row.boundingBox()).height >= 12);
-  await delegatedCard.locator(".feed-tool-title").click();
+  const sessionLink = delegatedCard.locator("summary a.feed-tool-session");
+  await expect(sessionLink).toHaveCount(1);
+  assert.match(await sessionLink.getAttribute("href"), /session=/);
+  const expander = delegatedCard.locator("summary button.feed-tool-expand");
+  await expect(expander).toHaveCount(1);
+  const headerCenter = await sessionLink.evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
+  const expanderCenter = await expander.evaluate((element) => { const box = element.getBoundingClientRect(); return box.y + box.height / 2; });
+  assert.ok(Math.abs(headerCenter - expanderCenter) <= 2, JSON.stringify({ headerCenter, expanderCenter }));
+  assert.equal(await delegatedCard.getAttribute("open"), null);
+  const pageUrlBeforeExpand = page.url();
+  await expander.click();
   await expect(delegatedCard).toHaveAttribute("open", "");
+  assert.equal(page.url(), pageUrlBeforeExpand, "Expanding the subagent card stays on the parent conversation");
+  await expander.click();
+  await expect(delegatedCard).not.toHaveAttribute("open", "");
+  assert.equal(page.url(), pageUrlBeforeExpand, "Collapsing the subagent card stays on the parent conversation");
   for (const prefix of ["before", "between", "after"]) {
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-1\\.md$`) })).not.toBeVisible();
     await expect(page.locator(".feed-tool-details > summary code").filter({ hasText: new RegExp(`^${prefix}-5\\.md$`) })).toBeVisible();
