@@ -200,6 +200,8 @@ Agent 可以通过 `subagent` 委派独立任务。每个任务必须指定当�
 
 委派进行中，用户提交一条 Steering 消息时，`subagent` 工具调用随即返回到对话中，卡片显示该任务仍在运行，子任务继续执行。父会话的模型读到这条 Steering 消息之后继续工作，用户因此可以在委派期间追加要求。子任务结束时，卡片按委派记录更新为 `completed`、`failed`、`cancelled` 或 `interrupted`。
 
+委派进行中提交的普通 prompt 按 Follow-up 处理，`subagent` 工具调用继续等待，子任务全部结束之后才返回到对话中，父会话的模型在这之后读到这条 message。用户希望立即把委派交回对话并当场追加要求时，先在 Queue 中把这条 message 切换为 Steering。
+
 子任务全部结束后，父会话收到一条以 `[Delegation result]` 开头的 user message，其中列出每个任务的 `sessionId`、状态、结果摘录与结果链接。这条消息带 `Steering` 标签，并留在原委派所在的 run 内，之后的一轮回复也属于这个 run。父会话正在运行时，这条消息作为 Steering 消息排队，在当前回合的工具调用结束后生效；父会话空闲时，这条消息立即开始新一轮推理。
 
 父 Agent 可以用 `subagent_message` 向仍在运行的子会话追加消息。`mode` 为 `steer` 时，文本进入子会话的 steering 队列，子会话在当前工作结束后读到它；`mode` 为 `interrupt` 时，子会话当前一轮被中止，同一个子会话与同一条任务记录用这段文本重新开始。工具结果按目标返回 `queued`、`interrupted` 或 `rejected`，`rejected` 的 `reason` 取以下值：

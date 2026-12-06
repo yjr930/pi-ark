@@ -23,6 +23,8 @@ pi 的 agent loop 只在回合边界读取 steering 队列，读取点分别是�
 
 `SubagentService.run` 把整个委派作为一次工具调用处理（`apps/server/src/subagents.ts:116-130`）。工具调用返回之前，父 Session 的 loop 停在这一轮工具调用里；如果这次等待一直持续到子任务结束，排队的 steering 消息要到那时才被模型读到。
 
+用户在 Session 运行期间提交的 prompt 走 follow-up 队列：`AgentService.submitPrompt` 在会话处于流式状态时调用 `queueFollowUp`（`apps/server/src/agents.ts:618-619`），`queueFollowUp` 再调用 `session.followUp()`（`apps/server/src/agents.ts:639-645`）。agent loop 只在准备停止的位置读取 follow-up 消息（`node_modules/@earendil-works/pi-agent-core/dist/agent-loop.js:196-203`），所以 follow-up 不会结算委派的等待，这条 prompt 要等委派等待结束、loop 到达停止点之后才进入模型上下文。
+
 SDK 本身提供向运行中的会话投递消息的入口：`AgentSession.steer()` 把文本写入 steering 队列、发出 `queue_update`，并返回 `queued` 或 `handled`（`node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js:1901`，`node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts:176`）。
 
 ## 目标与非目标
@@ -58,6 +60,8 @@ SDK 本身提供向运行中的会话投递消息的入口：`AgentSession.steer
 `wait()` 返回的 Promise 在观察到非空 steering 队列时 resolve（`apps/server/src/steering-gate.ts:28-31`）；`close()` 取消 `session.subscribe`（`node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts:413`）返回的取消函数、清理定时器，并结算尚未返回的 `wait()` 调用（`apps/server/src/steering-gate.ts:32-38`）。
 
 事件来源是 `queue_update`，其负载包含 `steering` 与 `followUp` 两个文本数组（`agent-session.d.ts:59-62`）。
+
+`queued()` 只读 steering 数组，因此 `queue_update` 中 `followUp` 部分的到达不会结算 `wait()`。
 
 gate 忽略队列重建产生的瞬时事件：`runQueueRebuild` 先把 `handle.rebuildingQueue` 置为 true（`apps/server/src/agents.ts:1338`），调用 `session.clearQueue()`（`apps/server/src/agents.ts:1344`），再逐条 `session.steer`（`apps/server/src/agents.ts:1345`），最后在 `finally` 中把标志复位（`apps/server/src/agents.ts:1357`）。重建期间 `clearQueue` 发出一次空队列事件，随后的 `steer` 逐步补回队列，这些事件不代表用户新提交了消息；`isSuppressed()` 返回 true 时 gate 跳过判断（`apps/server/src/steering-gate.ts:18`），该回调接到 `() => handle.rebuildingQueue`（接线位置 `apps/server/src/agents.ts:1008`，字段定义 `apps/server/src/agents.ts:76`，事件入口的同类判断 `apps/server/src/agents.ts:1160`）。
 
