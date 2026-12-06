@@ -18,6 +18,7 @@ import type { WorkspaceService } from "./workspaces.js";
 import { COMPACTION_TIMING_TYPE, type CompactionTiming } from "./compaction-stats.js";
 import { ModelSpeedTracker } from "./model-speed.js";
 import { createSubagentTool, SUBAGENT } from "./agent-tools/subagent.js";
+import { createSubagentMessageTool, SUBAGENT_MESSAGE } from "./agent-tools/subagent-message.js";
 import { createWebfetchTool, WEBFETCH } from "./agent-tools/webfetch.js";
 import { createQuestionTools } from "./agent-tools/question.js";
 import { createDeleteApprovalExtension, type DeleteApprovalInput } from "./agent-tools/tool-approval.js";
@@ -26,13 +27,16 @@ import { formatApprovalDenialReason, type ToolApprovalDecision, type ToolApprova
 import { createMemoryExtension, createMemoryTools, MEMORY_TOOLS } from "./agent-tools/memory.js";
 import type { MemoryMessageSource, WorkspaceMemory } from "./workspace-memory.js";
 import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQuestions, QUESTION_STATE_TYPE, QUESTION_TOOLS, questionToken, settledQuestionIds, unansweredOutcome, type QuestionGroupState, type QuestionItem, type QuestionMode, type QuestionOutcome, type QuestionReason } from "./questions.js";
-import { SubagentService, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
+import { SubagentService, subagentResult, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
 import { resolveModelPreset, THINKING_LEVELS, type ModelPresetSettings } from "./model-presets.js";
 import { SessionAutomationService, type AutomationTarget } from "./session-automation.js";
-import { type SubagentTaskInput } from "./subagent-types.js";
+import { type SubagentRun, type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
 import { createResourceLoader as createWorkspaceResourceLoader } from "./resource-loader.js";
 import { extensionToolNames } from "./extensions.js";
+import { createSteeringGate } from "./steering-gate.js";
+import { projectInstructionsContent, PROJECT_INSTRUCTIONS_TYPE } from "./project-instructions.js";
+import type { ProjectInstructionsSettings } from "./project-instructions-settings.js";
 export { buildSessionDisplayMessages, MAX_SESSION_MESSAGES, sessionMessageId } from "./session-display.js";
 
 const FILE_TOOLS = ["read", "bash", "edit", "write", "ls", "grep", "find"] as const;
@@ -89,6 +93,7 @@ interface AgentHandle {
   streamingMessage?: Extract<AgentSessionEvent, { type: "message_update" }>["message"];
   activity?: SessionActivity;
   steeringDeliveries: Array<{ text: string; at: number }>;
+  projectInstructions: ProjectInstructionsSettings;
 }
 
 function send(socket: WebSocket, payload: unknown): void {
@@ -429,7 +434,7 @@ export class AgentService {
       await handle.session.waitForIdle();
     }
     if (handle.pendingApprovals.size > 0) this.settleApprovals(handle, "rollback");
-    if (!handle.session.isIdle || handle.session.pendingMessageCount > 0) throw Object.assign(new Error("Wait for the session and queue to finish before rolling back"), { statusCode: 409 });
+    if (!handle.session.isIdle || handle.session.pendingMessageCount > 0 || this.subagents.hasDetached(handle.workspace, handle.session.sessionId)) throw Object.assign(new Error("Wait for the session and queue to finish before rolling back"), { statusCode: 409 });
     const manager = handle.session.sessionManager;
     if (this.rollbackState(handle)) throw Object.assign(new Error("Restore the rolled back message or send a new message before another rollback"), { statusCode: 409 });
     const branch = manager.getBranch();
@@ -458,7 +463,7 @@ export class AgentService {
     const handle = await this.getOrOpen(workspace, sessionId);
     this.assertInteractive(workspace, sessionId);
     await this.withRuntimeOperation(handle, async () => {
-      if (!handle.session.isIdle || handle.session.pendingMessageCount > 0) throw Object.assign(new Error("Wait for the session and queue to finish before restoring"), { statusCode: 409 });
+      if (!handle.session.isIdle || handle.session.pendingMessageCount > 0 || this.subagents.hasDetached(handle.workspace, handle.session.sessionId)) throw Object.assign(new Error("Wait for the session and queue to finish before restoring"), { statusCode: 409 });
       const rollback = this.rollbackState(handle);
       if (!rollback) throw Object.assign(new Error("Rolled back message is no longer available to restore"), { statusCode: 409 });
       const result = await handle.session.navigateTree(rollback.restoreEntryId, { summarize: false });
@@ -528,6 +533,7 @@ export class AgentService {
     const running = this.handles.get(this.key(workspace, sessionId));
     if (running) this.assertRuntimeAvailable(running);
     running?.session.clearQueue();
+    this.subagents.cancelDetached(workspace, sessionId);
     if (running) running.steeringDeliveries = [];
     await Promise.all([this.subagents.stop(workspace, sessionId), running && !running.session.isIdle ? running.session.abort() : Promise.resolve()]);
     await this.opening.get(this.key(workspace, sessionId));
@@ -863,6 +869,7 @@ export class AgentService {
 
   async abort(workspace: WorkspaceDefinition, sessionId: string): Promise<void> {
     await this.subagents.store.load(workspace);
+    this.subagents.cancelDetached(workspace, sessionId);
     const stopping = this.subagents.stop(workspace, sessionId);
     if (this.subagents.store.findTask(workspace, sessionId) && !this.handles.has(this.key(workspace, sessionId))) { await stopping; return; }
     try {
@@ -910,7 +917,7 @@ export class AgentService {
     return !handle.closing && !handle.resourceReload && handle.activeOperations === 0 && !handle.rebuildingQueue
       && handle.runtimeState !== "running" && handle.session.isIdle && !handle.session.isBashRunning
       && handle.session.pendingMessageCount === 0 && handle.queue.length === 0 && !this.hasBlockingQuestion(handle) && handle.pendingApprovals.size === 0
-      && !this.subagents.managesSession(handle.workspace, handle.session.sessionId);
+      && !this.subagents.managesSession(handle.workspace, handle.session.sessionId) && !this.subagents.hasDetached(handle.workspace, handle.session.sessionId);
   }
 
   async reloadSessionResources(workspace: WorkspaceDefinition, sessionId: string): Promise<void> {
@@ -944,6 +951,7 @@ export class AgentService {
     handle.session = replacement.session;
     handle.steeringDeliveries = [];
     handle.systemPromptAppend = replacement.systemPromptAppend;
+    handle.projectInstructions = replacement.projectInstructions;
     // A shutdown handler may have saved state to the shared SessionManager.
     replacement.session.refreshContext();
     handle.unsubscribe = replacement.session.subscribe((event) => this.onEvent(handle, event));
@@ -995,9 +1003,41 @@ export class AgentService {
       const handle = this.handles.get(this.key(workspace, sessionId));
       if (!handle?.session.model) throw new Error("A parent Session model is required for delegation");
       if (this.subagents.store.state(workspace, sessionId).origin) throw new Error("Delegate tasks from the parent Session");
-      const configuration: SubagentConfiguration = { model: handle.session.model, thinkingLevel: handle.session.thinkingLevel, tools: handle.session.getActiveToolNames().filter((name) => name !== SUBAGENT && !QUESTION_TOOLS.includes(name as (typeof QUESTION_TOOLS)[number])), systemPromptAppend: handle.systemPromptAppend };
-      return this.subagents.run(workspace, handle.session, configuration, toolCallId, tasks, signal, onUpdate);
+      const configuration: SubagentConfiguration = { model: handle.session.model, thinkingLevel: handle.session.thinkingLevel, tools: handle.session.getActiveToolNames().filter((name) => name !== SUBAGENT && name !== SUBAGENT_MESSAGE && !QUESTION_TOOLS.includes(name as (typeof QUESTION_TOOLS)[number])), systemPromptAppend: handle.systemPromptAppend };
+      // A queued steering message ends this tool call, so the parent loop reaches its next turn boundary.
+      const gate = createSteeringGate(handle.session, { isSuppressed: () => handle.rebuildingQueue });
+      const runtimeId = handle.runtimeId;
+      try {
+        return await this.subagents.run(workspace, handle.session, configuration, toolCallId, tasks, signal, onUpdate, {
+          steering: () => gate.wait(),
+          onDetachedResult: (_workspace, _parentSessionId, run, detachedToolCallId) => {
+            if (handle.runtimeId !== runtimeId) return;
+            void this.deliverDelegationResult(handle, run, detachedToolCallId);
+          },
+        });
+      } finally { gate.close(); }
     }, { preset: { id: preset.id, name: preset.name }, tiers: preset.tiers.map((tier) => ({ name: tier.name, description: tier.description })) });
+  }
+
+  /** Sends a finished detached delegation back into its parent Session as a user message. */
+  private async deliverDelegationResult(handle: AgentHandle, run: SubagentRun, toolCallId: string): Promise<void> {
+    if (handle.closing || handle.resourceReload || run.parentDeleted) return;
+    if (this.handles.get(this.key(handle.workspace, handle.session.sessionId)) !== handle) return;
+    const text = `[Delegation result]\n${JSON.stringify(subagentResult(run, "settled"), null, 2)}\n\nRead each task's full result with read_pi_ark_link using its resultLink.`;
+    try {
+      await this.withRuntimeOperation(handle, async () => {
+        // A streaming delivery is mirrored by the Session's own queue events; an idle prompt has no queue event.
+        if (!handle.session.isStreaming) handle.steeringDeliveries.push({ text, at: Date.now() });
+        const deliver = () => handle.session.isStreaming ? handle.session.prompt(text, { streamingBehavior: "steer" }) : handle.session.prompt(text);
+        try { await deliver(); return; }
+        catch { /* A run that started meanwhile rejects the plain prompt; retry after it settles. */ }
+        await handle.session.waitForIdle();
+        try { await deliver(); }
+        catch (error) { this.broadcast(handle, { type: "notice", message: `The delegation result for ${toolCallId} could not be delivered: ${error instanceof Error ? error.message : String(error)}` }); }
+      });
+    } catch (error) {
+      if (!handle.closing) this.broadcast(handle, { type: "notice", message: `The delegation result could not be delivered: ${error instanceof Error ? error.message : String(error)}` });
+    }
   }
 
   async getGlobalSystemPrompt(workspace: WorkspaceDefinition): Promise<{ content: string; systemPromptPath: string; appendSystemPromptPath: string }> {
@@ -1007,8 +1047,8 @@ export class AgentService {
     const settingsManager = createGlobalSettingsManager(workspace.path);
     const resourceLoader = await createWorkspaceResourceLoader({ workspace, globalAppend: preferences.agent.systemPrompt.append, settingsManager });
     const extensionTools = extensionToolNames(resourceLoader);
-    const tools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, SUBAGENT, ...QUESTION_TOOLS, ...extensionTools])];
-    const { session } = await createAgentSession({ cwd: workspace.path, settingsManager, sessionManager: SessionManager.inMemory(), tools, customTools: [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), await this.subagentTool(workspace, "preview"), ...createQuestionTools(() => Promise.reject(new Error("Questions are unavailable in the system prompt preview")), () => Promise.reject(new Error("Questions are unavailable in the system prompt preview")))], resourceLoader });
+    const tools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, SUBAGENT, SUBAGENT_MESSAGE, ...QUESTION_TOOLS, ...extensionTools])];
+    const { session } = await createAgentSession({ cwd: workspace.path, settingsManager, sessionManager: SessionManager.inMemory(), tools, customTools: [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), await this.subagentTool(workspace, "preview"), createSubagentMessageTool(() => Promise.reject(new Error("Subagent messages are unavailable in the system prompt preview"))), ...createQuestionTools(() => Promise.reject(new Error("Questions are unavailable in the system prompt preview")), () => Promise.reject(new Error("Questions are unavailable in the system prompt preview")))], resourceLoader });
     try { return { content: session.systemPrompt, systemPromptPath, appendSystemPromptPath }; }
     finally { session.dispose(); }
   }
@@ -1045,6 +1085,11 @@ export class AgentService {
     } else this.healDanglingQuestions(manager);
     const modelConfiguration = await this.settings.getSessionModelConfiguration();
     const hasExistingSession = manager.buildSessionContext().messages.length > 0;
+    const projectInstructions = preferences.agent.projectInstructions;
+    if (projectInstructions.enabled && (previous !== undefined || !hasExistingSession)) {
+      const { content } = projectInstructionsContent(workspace, projectInstructions);
+      manager.appendCustomMessageEntry(PROJECT_INSTRUCTIONS_TYPE, content, false, { appendedAt: Date.now(), reason: previous ? "reload" : "start" });
+    }
     const askQuestion = (toolCallId: string, questions: QuestionItem[], signal?: AbortSignal) => {
       const handle = this.handles.get(this.key(workspace, manager.getSessionId()));
       if (!handle) throw new Error("The Session is not available for questions");
@@ -1058,10 +1103,11 @@ export class AgentService {
     const questionTools = origin ? [] : createQuestionTools(askQuestion, askBackgroundQuestion);
     const extensionTools = extensionToolNames(resourceLoader);
     const memoryEnabled = memory && await Promise.resolve().then(() => memory.isEnabled(memoryStoreId())).catch(() => false);
-    const activeTools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, ...(!origin ? [SUBAGENT, ...QUESTION_TOOLS] : []), ...extensionTools, ...(memoryEnabled ? MEMORY_TOOLS : [])])];
+    const activeTools = [...new Set([...FILE_TOOLS, READ_PI_ARK_LINK, WEBFETCH, ...(!origin ? [SUBAGENT, SUBAGENT_MESSAGE, ...QUESTION_TOOLS] : []), ...extensionTools, ...(memoryEnabled ? MEMORY_TOOLS : [])])];
     const tools = [...new Set([...activeTools, "codemode", ...(memory ? MEMORY_TOOLS : [])])];
     const subagentTool = origin ? undefined : await this.subagentTool(workspace, manager.getSessionId());
-    const customTools = [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), ...(subagentTool ? [subagentTool] : []), ...questionTools, ...(memory ? createMemoryTools(workspace, memory, memoryStoreId, ensureMemoryStore) : [])];
+    const subagentMessageTool = origin ? undefined : createSubagentMessageTool((sessionIds, message, mode) => this.subagents.message(workspace, manager.getSessionId(), sessionIds, message, mode));
+    const customTools = [createReadPiArkLinkTool(this.sessionReader), createWebfetchTool(), ...(subagentTool ? [subagentTool] : []), ...(subagentMessageTool ? [subagentMessageTool] : []), ...questionTools, ...(memory ? createMemoryTools(workspace, memory, memoryStoreId, ensureMemoryStore) : [])];
     const { session, modelFallbackMessage } = await createAgentSession({
       cwd: workspace.path, modelRuntime: this.settings.modelRuntime, sessionManager: manager, settingsManager, tools, customTools, resourceLoader,
       model: previous?.model ?? configuration?.model ?? (hasExistingSession ? undefined : modelConfiguration.model),
@@ -1069,7 +1115,7 @@ export class AgentService {
       ...(previous ? { sessionStartEvent: { type: "session_start", reason: "reload" } } : {}),
     });
     session.setActiveToolsByName(activeTools);
-    return { session, systemPromptAppend, modelFallbackMessage };
+    return { session, systemPromptAppend, modelFallbackMessage, projectInstructions };
   }
 
   private async instantiateSession(workspace: WorkspaceDefinition, manager: SessionManager, configuration?: SubagentConfiguration): Promise<AgentHandle> {
@@ -1078,7 +1124,7 @@ export class AgentService {
     cacheRetention.setOverride(sessionId, metadata?.cacheRetention);
     if (metadata?.modelPreset) this.sessionPresets.set(sessionId, metadata.modelPreset);
     else this.sessionPresets.delete(sessionId);
-    const { session, systemPromptAppend, modelFallbackMessage } = await this.buildSessionRuntime(workspace, manager, configuration);
+    const { session, systemPromptAppend, modelFallbackMessage, projectInstructions } = await this.buildSessionRuntime(workspace, manager, configuration);
     try { await session.bindExtensions({}); }
     catch (error) { await this.shutdownSession(session); session.dispose(); throw error; }
     const handle: AgentHandle = {
@@ -1100,6 +1146,7 @@ export class AgentService {
       statusRevision: 0,
       updateRevision: 0,
       steeringDeliveries: [],
+      projectInstructions,
     };
     handle.unsubscribe = session.subscribe((event) => this.onEvent(handle, event));
     this.handles.set(this.key(workspace, session.sessionId), handle);
@@ -1123,6 +1170,10 @@ export class AgentService {
       const startedAt = handle.compactionStartedAt;
       handle.compactionStartedAt = undefined;
       if (event.result && !event.aborted) {
+        if (handle.projectInstructions.enabled) {
+          const { content } = projectInstructionsContent(handle.workspace, handle.projectInstructions);
+          handle.session.sessionManager.appendCustomMessageEntry(PROJECT_INSTRUCTIONS_TYPE, content, false, { appendedAt: Date.now(), reason: "compact" });
+        }
         if (startedAt !== undefined) {
           const entry = [...handle.session.sessionManager.getBranch()].reverse().find((item) => item.type === "compaction");
           if (entry?.type === "compaction" && entry.summary === event.result.summary) handle.session.sessionManager.appendCustomEntry(COMPACTION_TIMING_TYPE, { compactionEntryId: entry.id, durationMs: Math.max(0, Math.round(performance.now() - startedAt)), reason: event.reason } satisfies CompactionTiming);
@@ -1251,6 +1302,8 @@ export class AgentService {
     const index = handle.steeringDeliveries.findIndex((delivery) => delivery.text === text && Date.now() - delivery.at <= 10_000);
     if (index < 0) return;
     handle.steeringDeliveries.splice(index, 1);
+    // Queue events and the delivery record can both describe one message; the mirror must not mark another entry.
+    handle.steeringDeliveries = handle.steeringDeliveries.filter((delivery) => delivery.text !== text || Date.now() - delivery.at > 10_000);
     queueMicrotask(() => {
       if (handle.closing) return;
       const manager = handle.session.sessionManager;
@@ -1308,7 +1361,8 @@ export class AgentService {
     const manager = handle.session.sessionManager;
     let leaf = manager.getLeafEntry();
     // Pi can record initial model metadata again when reloading a branch with no messages.
-    while (leaf?.type === "model_change" || leaf?.type === "thinking_level_change") leaf = leaf.parentId ? manager.getEntry(leaf.parentId) : undefined;
+    // A resource reload also appends project instructions, so look through those entries.
+    while (leaf?.type === "model_change" || leaf?.type === "thinking_level_change" || (leaf?.type === "custom_message" && leaf.customType === PROJECT_INSTRUCTIONS_TYPE)) leaf = leaf.parentId ? manager.getEntry(leaf.parentId) : undefined;
     return leaf?.type === "custom" && leaf.customType === "pi-ark.rollback" && isRollbackMarkerData(leaf.data) ? { id: leaf.id, ...leaf.data } : undefined;
   }
 
@@ -1392,6 +1446,7 @@ export class AgentService {
       handle.closing = true;
       await handle.resourceReload?.catch(() => undefined);
       handle.session.clearQueue();
+      this.subagents.cancelDetached(workspace, handle.session.sessionId);
       await this.subagents.stop(workspace, handle.session.sessionId);
       if (!handle.session.isIdle) await handle.session.abort();
       handle.unsubscribe();
@@ -1420,6 +1475,7 @@ export class AgentService {
   }
 
   async dispose(): Promise<void> {
+    for (const handle of this.handles.values()) this.subagents.cancelDetached(handle.workspace, handle.session.sessionId);
     await this.subagents.dispose();
     await Promise.allSettled([...this.opening.values()]);
     await Promise.all([...this.handles.values()].map(async (handle) => {

@@ -86,13 +86,15 @@ docs/               产品、架构、使用和集成文档
 | Compact statistics | `apps/server/src/compaction-stats.ts` | 按压缩时的 projection 估算上下文组成，并关联压缩耗时 |
 | Session reader | `apps/server/src/session-reader.ts` | Workspace 摘要、Session 分页、Message 定位、前后文和长内容续读 |
 | Pi-Ark link tool | `apps/server/src/agent-tools/read-pi-ark-link.ts` | `read_pi_ark_link` 的参数、输出 schema、说明和执行入口 |
-| Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数、档位菜单与进度回调 |
+| Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数、档位菜单、结果状态与进度回调 |
 | Model presets | `apps/server/src/model-presets.ts` | 模型预设与档位的归一化、校验、内置默认预设和档位解析 |
 | Question tool | `apps/server/src/agent-tools/question.ts` | `question` 与 `question_background` 的参数结构、说明和返回值 |
 | Question state | `apps/server/src/questions.ts` | 问题参数规范化、答案解析、状态推导与回答文本 |
 | Tool approval | `apps/server/src/tool-approvals.ts`、`approval-settings.ts`、`agent-tools/tool-approval.ts` | 删除命令识别、审批模式与文本、全局/Workspace 配置解析、`tool_call` 拦截与审批请求类型 |
 | Web fetch tool | `apps/server/src/agent-tools/webfetch.ts` | `webfetch` 的参数、HTML 转 Markdown、响应体上限与错误处理 |
-| Subagent runtime | `apps/server/src/subagents.ts`、`subagent-types.ts` | 子 Session 的创建、调度、停止与结果汇总 |
+| Subagent runtime | `apps/server/src/subagents.ts`、`subagent-types.ts` | 子 Session 的创建、调度、分离等待、消息投递、停止与结果汇总 |
+| Subagent message tool | `apps/server/src/agent-tools/subagent-message.ts` | `subagent_message` 的参数、两种模式、处置结果与说明 |
+| Steering gate | `apps/server/src/steering-gate.ts` | 判断 Session 的 steering 队列是否非空，作为委派等待提前返回的条件 |
 | Subagent store | `apps/server/src/subagent-store.ts` | 委派记录的保存、关系查询与中断恢复 |
 | Attachments | `apps/server/src/attachments.ts` | 限额检查、文件名清理、保存和 image content 转换 |
 | Session metadata | `apps/server/src/session-metadata.ts` | Pin、Archive、group、group 顺序、名称来源、自动检查点记录和串行原子写入 |
@@ -258,9 +260,10 @@ Server 每 15 秒向 WebSocket 发送协议 ping 和 `ping` 消息；一个心�
 创建 AgentSession 时，AgentService 加载以下输入：
 
 - Workspace cwd。
-- 统一启用的文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`），以及父子 Session 自带的 `read_pi_ark_link` 与 `webfetch`；父 Session 还启用 `subagent`、`question` 与 `question_background`。
+- 统一启用的文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`），以及父子 Session 自带的 `read_pi_ark_link` 与 `webfetch`；父 Session 还启用 `subagent`、`subagent_message`、`question` 与 `question_background`。
 - Pi-Ark agent directory 中的 Global resources。
 - Global system prompt append。
+- 项目指令文件（按 `preferences.agent.projectInstructions` 注入为 Session 消息，见[项目指令文件的注入设计](design-project-instructions.md)）。
 - 已有 SessionManager。
 - `enabledModels` 解析出的 scoped models。
 
@@ -288,7 +291,7 @@ Memory 与短索引均启用时，`context_with_system` 把上限为 8 条、2 K
 
 普通 Session 通过 `subagent` 工具委派任务。输入为 `tasks` 数组，每个任务包含 `title`、`task`、`expectedResult`，以及可选的 `sessionId` 和 `references`（`link`、`purpose` 和可选的 `leafEntryId`）。省略 `sessionId` 时创建子 Session，提供 `sessionId` 时继续当前父 Session 在当前 Workspace 中已有的子 Session。新建子 Session 时应当不写 `sessionId` 属性，`none`、`__new__` 这类占位值会被拒绝并返回提示。工具结果返回每个任务的 `sessionId`，供后续委派使用。一次委派支持 1–8 个任务，每个父 Session 最多同时执行 4 个任务，服务实例最多同时执行 8 个任务。
 
-`SubagentService` 使用进程内 SDK 为每个任务创建独立的持久化 Session，并复用 `AgentService` 的 runtime registry。创建与恢复使用相同的进行中 Promise，网页打开子 Session 时复用同一个 runtime。每个委派任务必须指定模型档位（tier），`subagent` 的工具描述与参数列出父 Session 所属预设的可选档位及其描述文字；服务端按档位解析子 Session 的模型与 thinking level，档位模型为「与主会话相同」时沿用父 Session 当前的模型与 thinking level。Global system prompt append 从父 Session 继承，并追加任务角色说明。子 Session 使用独立的消息上下文，Workspace 文件目录由父子 Session 共享。父子 Session 在新建和恢复时统一启用文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent`，子 Session 的后续委派由父 Session 组织。再次委派复用已有的 runtime 与上下文，并按本轮档位切换该子 Session 的模型与 thinking level，Global system prompt append 沿用该子 Session 已有配置；每轮委派创建独立 run，历史的来源与结果链接继续保留。异步打开 Session 之前预留执行 control，校验目标的父子归属与活动状态；同一子 Session 的新轮次在旧轮次的清理之后继续保留自己的 control。对于已有委派记录且尚待 SDK 写出首条 assistant message 的子 Session，网页按需创建对应的 runtime，后续任务执行复用该 runtime。
+`SubagentService` 使用进程内 SDK 为每个任务创建独立的持久化 Session，并复用 `AgentService` 的 runtime registry。创建与恢复使用相同的进行中 Promise，网页打开子 Session 时复用同一个 runtime。每个委派任务必须指定模型档位（tier），`subagent` 的工具描述与参数列出父 Session 所属预设的可选档位及其描述文字；服务端按档位解析子 Session 的模型与 thinking level，档位模型为「与主会话相同」时沿用父 Session 当前的模型与 thinking level。Global system prompt append 从父 Session 继承，并追加任务角色说明。子 Session 使用独立的消息上下文，Workspace 文件目录由父子 Session 共享。父子 Session 在新建和恢复时统一启用文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）以及 `read_pi_ark_link`；父 Session 还启用 `subagent` 与 `subagent_message`，子 Session 的后续委派与追加消息由父 Session 组织。再次委派复用已有的 runtime 与上下文，并按本轮档位切换该子 Session 的模型与 thinking level，Global system prompt append 沿用该子 Session 已有配置；每轮委派创建独立 run，历史的来源与结果链接继续保留。异步打开 Session 之前预留执行 control，校验目标的父子归属与活动状态；同一子 Session 的新轮次在旧轮次的清理之后继续保留自己的 control。对于已有委派记录且尚待 SDK 写出首条 assistant message 的子 Session，网页按需创建对应的 runtime，后续任务执行复用该 runtime。
 
 委派记录保存到 `<workspace>/.pi-ark/subagent-runs/<run-id>.json`，包括父子关系、配置快照、工具调用标识、状态、引用、结果 entry、结果摘录与本轮用量。任务的 `configuration` 保存该轮解析出的 model、thinking level、tools、system prompt append 与档位（`tier.presetId`、`tier.presetName`、`tier.tierName`）；run 记录首个任务的 model 与 thinking level，并保存 `preset`。恢复时优先使用该任务的配置，历史记录回退到 run 的配置。任务的可选 `updatedAt` 在 queued、running、工具活动、完成消息、任务结束与中断恢复时更新；工具执行期间由 `tool_execution_update` 触发的进度最多每 300 ms 保存与广播一次，`tool_execution_start`、`tool_execution_end` 与 `message_end` 立即保存；历史记录由 Web 依次使用 finishedAt、startedAt 与 run.createdAt 展示更新时间。记录按目标文件串行写入，使用临时文件与 rename 完成替换。相同父 Session 的相同 tool call 复用已有记录。子 Session 的消息继续使用原生 JSONL，并追加 `pi-ark.subagent-origin` custom entry。配置快照中的 `tools` 字段作为当次委派的记录保留；恢复时的文件与搜索工具由统一启用的工具列表提供。
 
@@ -296,7 +299,13 @@ Memory 与短索引均启用时，`context_with_system` 把上限为 8 条、2 K
 
 状态包括 `queued`、`running`、`completed`、`failed`、`cancelled` 和 `interrupted`。浏览器断开后任务继续执行；父 Session 的 Stop 会停止本次仍在等待的子任务；子任务的 Stop 操作针对该任务。服务加载已有记录时，将遗留的 `queued` 与 `running` 改为 `interrupted`，用户可以再次委派任务。删除操作保留委派记录，并标记父或子 Session 已删除。
 
-Server 自动附加父 Session 最近的 user message 作为来源，并保存引用的分支 entry。显式 Message 引用中的图片通过原始 image content 传入子 Session，相同来源 entry 的图片传递一次，每个任务最多传递 8 张图片与 20 MB 的图片内容。工具等待任务结束，并返回状态、结果摘录（最多 4096 bytes 或 200 行）、子 Session link、带历史分支参数的结果 Message link、用量与错误信息。完整正文继续通过 `read_pi_ark_link` 读取。
+Server 自动附加父 Session 最近的 user message 作为来源，并保存引用的分支 entry。显式 Message 引用中的图片通过原始 image content 传入子 Session，相同来源 entry 的图片传递一次，每个任务最多传递 8 张图片与 20 MB 的图片内容。工具在任务全部结束时返回 `status: "settled"` 与完整结果，包括任务状态、结果摘录（最多 4096 bytes 或 200 行）、子 Session link、带历史分支参数的结果 Message link、用量与错误信息；完整正文继续通过 `read_pi_ark_link` 读取。
+
+委派的等待与子任务的生命周期分离。`AgentService.subagentTool` 在 dispatch 内创建 steering gate（`steering-gate.ts`），gate 从 Session 的 `queue_update` 事件观察 steering 队列是否非空，并通过 `isSuppressed` 回调跳过队列重建期间的瞬时事件，该回调接到 handle 的 `rebuildingQueue` 标志；`SubagentService.run` 让任务结算与 gate 的等待同时竞争。父 Session 出现排队的 steering 消息时，工具返回 `status: "running"` 与当前 run 的状态快照，`isError` 为 false，子任务继续执行；父 Session 的 loop 在本次回合结束之后读到这条 steering。执行 control 与工具的 abort 监听保留到任务全部结束，因此 Stop 仍能中止子任务，资源刷新与删除入口仍能看到受管子会话。分离之后任务进度只写入委派记录与 `subagent-state`，不再写入已经返回的 tool result。
+
+分离的结果由 Server 投递回父 Session。`SubagentService` 在分离时按 `${workspace.path}:${parentSessionId}:${toolCallId}` 登记一条 armed 记录，任务结束时取出该记录并交给 `AgentService.deliverDelegationResult()`，同一条记录只交付一次。投递文本以 `[Delegation result]` 开头，正文是 `subagentResult(run, "settled")` 的 JSON 与一句读取 `resultLink` 的提示；父 Session 正在流式输出时以 `streamingBehavior: "steer"` 投递，空闲时以普通 prompt 投递。父 Session 空闲时，投递前把文本登记到 Session runtime 的 steering 投递列表，流式投递由 Session 自己的队列事件补上同样的登记；随后 user `message_end` 写入 `pi-ark.steering` custom entry，Web 因此把这条结果消息放在原委派所在的 run 内。投递前还会检查 Session 是否正在关闭或刷新资源、父 Session 是否已删除、handle 是否仍是当前 runtime 的实例、分离时记录的 runtimeId 是否一致；用户按下 Stop、删除 Session、关闭 Workspace 与服务退出都会先取消该 Session 的 armed 记录。
+
+`subagent_message` 向父 Session 名下正在运行的子 Session 发送一条消息，参数为 `message`、`sessionIds` 与可选的 `mode`。`mode` 为 `steer` 时调用子 Session 的 `steer()`，文本进入子会话的 steering 队列，在下一个回合边界生效；`mode` 为 `interrupt` 时先记录待重发文本，再中止子会话当前一轮，任务执行器在同一 task 记录上以 `[Delegated task update]` 开头的文本重新 prompt 同一个子 Session。每个目标返回 `queued`、`interrupted` 或 `rejected`，`rejected` 的 `reason` 为 `unknown`、`queued`、`finished`、`handled`、`unavailable` 或导致投递失败的异常文本。目标是排队中、已结束或不属于该父 Session 的子 Session 时，该目标被拒绝。
 
 `subagent-state` 向父 Session 与同一父 Session 的所有已连接子 Session 发送关系与状态；snapshot 携带 `subagents`，其中包括 `runs`、可选的 `parentRuns`、可选的 `origin` 与 `managed`。`origin` 指向该子 Session 最近一次委派，`parentRuns` 为该子 Session 的父 Session 的委派记录。Web 按 `sessionId` 合并最新任务，将其用于数量与列表；上方展示 queued/running，底部的 Completed 分组展示其他结束状态。父会话的 runtime 状态复用 App 的 `sessionStatuses`。
 
@@ -457,7 +466,7 @@ Fork 使用单独打开的 SessionManager，并调用 `createBranchedSession(ent
 
 ### Rollback 与 Restore
 
-可回退状态要求 Session idle、queue 为空，并且活动 leaf 不是已有 rollback marker。AgentService 在当前 branch 中查找最后一条 user entry，并优先使用该 entry 后最后一个完成的 assistant output 作为 rollback target；如果 response settled 后仍缺少最终 assistant output，则使用该 turn 最后的 assistant/tool message 作为 fallback target。
+可回退状态要求 Session idle、queue 为空、没有待回送的分离委派结果，并且活动 leaf 不是已有 rollback marker。AgentService 在当前 branch 中查找最后一条 user entry，并优先使用该 entry 后最后一个完成的 assistant output 作为 rollback target；如果 response settled 后仍缺少最终 assistant output，则使用该 turn 最后的 assistant/tool message 作为 fallback target。
 
 Rollback 将 SessionManager 移动到 user entry 的 parent，并追加 `pi-ark.rollback` custom entry。Marker 保存以下数据：
 
@@ -469,7 +478,7 @@ Snapshot 根据活动 leaf 暴露 rollback state。Web 将 user text 放回 comp
 
 ### Delete 与 shutdown
 
-Delete 会清空 queue、中止运行中的 Agent、释放 subscription 和 runtime、关闭 clients，并删除 JSONL、Session attachment directory 和 metadata。
+Delete 会清空 queue、中止运行中的 Agent、释放 subscription 和 runtime、关闭 clients，并删除 JSONL、Session attachment directory 和 metadata。删除入口先取消该 Session 待回送的分离委派结果，并把相关委派记录标记为已删除。
 
 Server shutdown 会依次清空所有 queue、中止 active Agent、释放 runtime 并关闭 WebSocket clients。
 
@@ -492,7 +501,7 @@ Server 默认向每个 WebSocket client 发送最新约 100 条 messages。分�
 
 Steering user message 由 pi 的 queue 投递。AgentService 在 `queue_update` 中比较旧 Queue 与新 steering texts，记录被投递的文本；随后的 user `message_end` 匹配该文本，并在 entry 写入后的微任务中追加 `pi-ark.steering` custom entry，data 保存目标 user entry ID。`buildSessionDisplayMessages()` 读取该标记，为对应 user message 加上 `steering: true`。`buildConversationSegments()` 不把 steering user message 当作 turn 边界，而是放进当前 AI response；active run 的 RunCollapse 和 completed run 的折叠 segment 都包含它。该 User 块显示 `Steering` 标签、保留 message link、sticky User 与 Rollback，并且不会触发错误的 Response interrupted。未标记的 user message 仍开始新 turn。
 
-Turn renderer 在 segment 渲染前扫描当前页面的 projection messages，并通过 `toolCall.id` 与 tool result 的 `toolCallId` 建立 call/result 对应关系。Renderer 随后按每条 source message 的 content block 顺序生成 text 与 tool feed items。Text item 处理 text、image 和 reasoning；reasoning 使用较小字号与和普通 text 一致的行高。App 从浏览器 appearance 设置读取 `hideReasoning`，并传给 Chat renderer；启用后 renderer 跳过 thinking block 的 DOM 输出，Server snapshot、Session JSONL 和 model context 保持原内容。tool call 与 result 合并成单行折叠项，tool logo 位于 details summary 内，使展开内容与 details 左边界对齐。Completed 使用中性色；Running、Failed、Result 和 Saved 分别使用 theme 的 warning、danger、info 和 saved colors，并且只改变同一层 details 的 border、logo 与 status text。Tool permalink target 使用 details 内侧的 accent 标识，不增加外层 padding、背景或包围框。每个 theme 分别提供 Run palette 与 Tool palette：Run group 使用该 theme 的 tint surface，Tool row 和 Reasoning 使用更中性的 surface，并具有独立的 open surface 与 border color。Paper 的 Run group 使用低饱和 sage-gray tint，Tool row 使用浅白色；dark themes 和 Snow 使用对应 accent 倾向的外层 Run surface 与更亮的中性 Tool surface。Compact 与 branch summary 也使用 tool feed item。Compact 的收起高度为普通 tool row 的 3 倍，并展示压缩前后的用量、估算的上下文组成和压缩耗时。展开 tool item 后先显示 Call/Result 的消息 link 按钮，整段按钮包含 source Message ID 与复制图标；tooltip 使用 portal 到 document body 的 fixed 浮层。页面不展示短 Message ID；User header、sticky User 与 source link 的 aria-label 和复制链接继续使用该 ID。其后显示 arguments、result 或 summary。`buildToolCallGroups()` 接收 `hideReasoning`，在已配对结果的基础上按可见内容对连续的工具调用分组。开启 Hide reasoning 后，隐藏的 thinking block 和独立的 thinking-only assistant message 会保留在原始消息序列中，其前后的连续调用归入同一分组。可见的 Reasoning、普通正文、图片、Compact、branch summary 与独立结果继续中断分组；包含正文或图片的 message 中的 tool calls 保持原有显示。包含 `subagent` 调用的 message 独立显示，并中断前后的连续调用分组；`subagent` 的 summary 使用普通工具行 2 倍的最小高度。一次委派内的每个任务各渲染一张 tool item。summary 第一行是链接到该任务子 Session 的链接，内部包含分支 logo、`subagent` 文字、任务标题与任务状态；第一行右侧的展开按钮切换该任务的工具输入与结果，按钮点击不跳转。Arguments 只显示该任务的输入，Result 只显示该任务的记录；tool result 的锚点只渲染在本次委派的第一张卡片上。子会话链接尚未到达时，第一行使用普通容器。`ToolCallSequence` 按单个 call 计数，默认隐藏较早调用并保留最后 3 个，使用 `show more tool calls (N)` / `show fewer tool calls` 切换，N 是本次展开的隐藏调用数量。分组使用首个 source message 与 call 的稳定标识保存 disclosure；早期 message 或 result 的 permalink target 在首次访问时展开分组。Arguments renderer 按顶层 key 分组，使用 heading 样式显示 key，并在下一行显示格式化 value；嵌套 object/array 使用无 JSON braces 和 quotes 的缩进文本。
+Turn renderer 在 segment 渲染前扫描当前页面的 projection messages，并通过 `toolCall.id` 与 tool result 的 `toolCallId` 建立 call/result 对应关系。Renderer 随后按每条 source message 的 content block 顺序生成 text 与 tool feed items。Text item 处理 text、image 和 reasoning；reasoning 使用较小字号与和普通 text 一致的行高。App 从浏览器 appearance 设置读取 `hideReasoning`，并传给 Chat renderer；启用后 renderer 跳过 thinking block 的 DOM 输出，Server snapshot、Session JSONL 和 model context 保持原内容。tool call 与 result 合并成单行折叠项，tool logo 位于 details summary 内，使展开内容与 details 左边界对齐。Completed 使用中性色；Running、Failed、Result 和 Saved 分别使用 theme 的 warning、danger、info 和 saved colors，并且只改变同一层 details 的 border、logo 与 status text。Tool permalink target 使用 details 内侧的 accent 标识，不增加外层 padding、背景或包围框。每个 theme 分别提供 Run palette 与 Tool palette：Run group 使用该 theme 的 tint surface，Tool row 和 Reasoning 使用更中性的 surface，并具有独立的 open surface 与 border color。Paper 的 Run group 使用低饱和 sage-gray tint，Tool row 使用浅白色；dark themes 和 Snow 使用对应 accent 倾向的外层 Run surface 与更亮的中性 Tool surface。Compact 与 branch summary 也使用 tool feed item。Compact 的收起高度为普通 tool row 的 3 倍，并展示压缩前后的用量、估算的上下文组成和压缩耗时。展开 tool item 后先显示 Call/Result 的消息 link 按钮，整段按钮包含 source Message ID 与复制图标；tooltip 使用 portal 到 document body 的 fixed 浮层。页面不展示短 Message ID；User header、sticky User 与 source link 的 aria-label 和复制链接继续使用该 ID。其后显示 arguments、result 或 summary。`buildToolCallGroups()` 接收 `hideReasoning`，在已配对结果的基础上按可见内容对连续的工具调用分组。开启 Hide reasoning 后，隐藏的 thinking block 和独立的 thinking-only assistant message 会保留在原始消息序列中，其前后的连续调用归入同一分组。可见的 Reasoning、普通正文、图片、Compact、branch summary 与独立结果继续中断分组；包含正文或图片的 message 中的 tool calls 保持原有显示。包含 `subagent` 调用的 message 独立显示，并中断前后的连续调用分组；`subagent` 的 summary 使用普通工具行 2 倍的最小高度。一次委派内的每个任务各渲染一张 tool item。summary 第一行是链接到该任务子 Session 的链接，内部包含分支 logo、`subagent` 文字、任务标题与任务状态；第一行右侧的展开按钮切换该任务的工具输入与结果，按钮点击不跳转。`subagentCallTasks()` 把任务记录上的 `startedAt`、`finishedAt` 与 `updatedAt` 带到卡片数据；任务带有 `startedAt` 时，卡片在任务标题与状态之间渲染浏览器本地 `HH:MM:SS` 启动时刻与时长，`time` 元素的 `title` 保存完整的本地日期与时间。时长来自导出的 `subagentElapsedMs(task, now)`，该函数按调用方传入的 `now` 计算：任务带有 `finishedAt` 时返回 `finishedAt` 与 `startedAt` 之差，只有 `startedAt` 时返回 `now` 与 `startedAt` 之差，缺少 `startedAt` 时返回 `undefined`，卡片据此不渲染这两项。卡片内的 `SubagentRuntime` 组件为 `state` 为 `running` 且带有 `startedAt` 的任务计时，该组件用一条每秒触发的 `window.setInterval` 更新自己的 `now` 状态；任务离开 `running` 或卡片卸载时清除这条 interval，因此每秒刷新只重新渲染这张卡片的计时部分，会话中的其他消息与卡片不参与刷新。Arguments 只显示该任务的输入，Result 只显示该任务的记录；tool result 的锚点只渲染在本次委派的第一张卡片上。子会话链接尚未到达时，第一行使用普通容器。`ToolCallSequence` 按单个 call 计数，默认隐藏较早调用并保留最后 3 个，使用 `show more tool calls (N)` / `show fewer tool calls` 切换，N 是本次展开的隐藏调用数量。分组使用首个 source message 与 call 的稳定标识保存 disclosure；早期 message 或 result 的 permalink target 在首次访问时展开分组。Arguments renderer 按顶层 key 分组，使用 heading 样式显示 key，并在下一行显示格式化 value；嵌套 object/array 使用无 JSON braces 和 quotes 的缩进文本。
 
 每条持久化 source message 继续保留短 Message ID、entry ID 和 permalink anchor。配对的 tool result 不重复渲染，但 tool item 内保留 result anchor。浏览器 permalink 打开外层 run 并高亮对应 source message 或 tool item；`pi-ark://` 是 feed 中提供的 message link copy 格式。Warning segment 是前端显示状态，不写入 pi JSONL，也不分配 Message ID，不参与 Fork 或 Rollback。
 
@@ -630,7 +639,7 @@ PI_ARK_AGENT_DIR/SYSTEM.md
 PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 ```
 
-Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。Loader 显式选择 Global replacement/append 文件，并通过 `appendSystemPromptOverride` 追加 `preferences.agent.systemPrompt.append`。Workspace 的 AGENTS.md 仍作为项目上下文提供。SettingsService、ResourceLoader 与 AgentSession 都使用 `SettingsManager.create(cwd, agentDir, { projectTrusted: false })`，将 pi 的设置来源统一到 Global。
+Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。Loader 显式选择 Global replacement/append 文件，并通过 `appendSystemPromptOverride` 追加 `preferences.agent.systemPrompt.append`。Loader 以 `noContextFiles: true` 创建，pi SDK 不再把 Workspace 的 AGENTS.override.md、AGENTS.md 或 CLAUDE.md 写入 system prompt 的 `<project_context>` 段，这些文件改由 Session 消息注入。SettingsService、ResourceLoader 与 AgentSession 都使用 `SettingsManager.create(cwd, agentDir, { projectTrusted: false })`，将 pi 的设置来源统一到 Global。
 
 `PI_ARK_HOME/config.json` 的共享 preferences 使用以下结构：
 
@@ -638,7 +647,8 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
 {
   "preferences": {
     "agent": {
-      "systemPrompt": { "append": "" }
+      "systemPrompt": { "append": "" },
+      "projectInstructions": { "enabled": true, "append": "" }
     },
     "files": { "showHiddenFiles": true, "maxPreviewSizeMb": 10 },
     "terminal": { "shell": "auto", "executable": "", "args": [], "env": {} },
@@ -654,7 +664,17 @@ Global preview 与实际 runtime 共用 DefaultResourceLoader 的创建流程。
 }
 ```
 
-缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 仅包含 `systemPrompt.append`，`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.modelPresets` 保存模型预设（`defaultPresetId` 与 `presets`），`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件与搜索工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+缺少 preferences 的既有 Global config 使用以上默认值。`GlobalPreferences.agent` 包含 `systemPrompt.append` 与 `projectInstructions`，后者保存项目指令文件注入的开关与追加文本；`preferences.skills` 保存 Skills 的停用清单，`preferences.approvals` 保存全局删除审批模式与自动拒绝文本，`preferences.modelPresets` 保存模型预设（`defaultPresetId` 与 `presets`），`preferences.cacheRetention` 保存模型请求使用的默认 prompt cache retention，取值为 `short` 或 `long`，缺失时按 `short` 处理。旧的布尔 `deleteCommands` 在读取时迁移为 `on` 或 `off`。Workspace 覆盖保存在 `<workspace>/.pi-ark/settings.json` 的 `approvals` 中，缺失时继承全局。历史 Global `agent.tools` 选择由统一启用的文件与搜索工具列表替代。历史 `<workspace>/.pi-ark/config.json` 保留为历史数据，当前实现从 Global 取得提示词、文件偏好与 Terminal 设置。`ensureWorkspaceState()` 创建 Session directory。Preferences GET 返回归一化后的 preferences，PUT payload 仅包含 `files`；system prompt PUT 使用独立的 `{ "append": "..." }` payload 更新 append；project instructions PUT 使用 `{ enabled, append }` payload；Terminal PUT 使用 `TerminalSettings` 更新 `preferences.terminal`；approvals PUT 使用 `{ deleteCommands, deleteCommandsDenyMessage }` payload 更新全局审批配置；Workspace approvals PUT 使用 `{ useGlobal, deleteCommands, deleteCommandsDenyMessage }`；cache retention PUT 使用 `{ "value": "short" | "long" }` payload 更新 `preferences.cacheRetention`，并同步服务进程的 `PI_CACHE_RETENTION`。这些写入入口共享 Global config 的串行原子写入，各入口保留其他设置字段。
+
+### 项目指令文件
+
+`project-instructions.ts` 调用 SDK 的 `loadProjectContextFiles({ cwd: workspace.path, agentDir: PI_ARK_AGENT_DIR })` 扫描指令文件，再渲染为纯文本。`projectInstructionsContent()` 一次返回渲染文本与文件摘要（`path`、`characters`、`empty`）。
+
+`AgentService.buildSessionRuntime()` 在 `createAgentSession` 之前判断：`preferences.agent.projectInstructions.enabled` 为真，且本次是 Session 构建（`previous === undefined` 且 Session 没有消息）或资源重载（`previous !== undefined`）时，调用 `manager.appendCustomMessageEntry("pi-ark.project-instructions", content, false, { appendedAt, reason })` 追加消息，`reason` 取 `start` 或 `reload`。fork 与重新打开已有 Session 不追加。设置值在运行时构建时读取并保存在 Session 句柄上。
+
+`onEvent` 的 `compaction_end` 分支在压缩成功且未中止时，使用句柄保存的设置再追加一条消息，`reason` 为 `compact`，随后写入 `COMPACTION_TIMING`。该分支直接写 SessionManager，不调用 `session.prompt`。`rollbackState()` 在查找回滚标记时跳过末尾的项目指令消息，资源重载不影响已登记的回滚。
+
+`buildSessionDisplayMessages()` 保留 `customType` 为 `pi-ark.project-instructions` 的 custom 消息，其他 `display` 为 `false` 的 custom 消息继续丢弃；保留的消息附加 `instructions: true` 与 `customType`，Web 端据此渲染设置卡片。接口与消息格式见[项目指令文件的注入设计](design-project-instructions.md)。
 
 ### Settings 的页面缓存
 
@@ -689,7 +709,7 @@ Instance-aware CLI 的 `rollback` command 对调 `current` 与 `previous`，写�
 
 | 路径 | 内容 |
 |---|---|
-| `PI_ARK_HOME/config.json` | Listen、TLS、auth hash、Workspace registry 和共享 preferences（提示词、Files、Terminal shell、Skills 停用清单、Memory 全局默认值与删除审批全局默认） |
+| `PI_ARK_HOME/config.json` | Listen、TLS、auth hash、Workspace registry 和共享 preferences（提示词、项目指令设置、Files、Terminal shell、Skills 停用清单、Memory 全局默认值与删除审批全局默认） |
 | `PI_ARK_HOME/tls/` | Setup 生成的 TLS key 和 certificate |
 | `PI_ARK_HOME/memory/<store-id>.json` | 单个 Workspace 注册的 Memory 覆盖选项、条目与建议；按存储标识串行原子写入 |
 | `PI_ARK_HOME/auth-sessions.json` | 登录 token 的 SHA-256 哈希、expiry 与 credential fingerprint |
@@ -833,8 +853,9 @@ interface TerminalInfo {
 | DELETE | `/api/settings/provider-instances/:providerId` | 删除 Provider 实例、API key 与模型选择，返回 `{ global, preferences }` |
 | GET | `/api/settings/session-models` | 当前已勾选且可用的 Session models |
 | GET/PUT | `/api/settings/system-prompt` | 读取 effective prompt preview，或保存 Global append |
+| GET/PUT | `/api/settings/project-instructions` | 返回 `{ settings, files, preview }`；PUT body 为 `{ enabled, append }`，`files` 是第一个 Workspace 的文件摘要，`preview` 与 Session 收到的消息使用同一个渲染函数 |
 | GET/PATCH | `/api/settings/memory` | 返回 `{ defaults, prompt }`（`prompt` 为内置的主动提议提示词）。PATCH 支持部分布尔字段（`enabled`、`autoIndex`、`proactive` 和 `reviewEntries`），省略字段保持原值 |
-| GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
+| GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `agent.projectInstructions`、`terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
 | PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
 | GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题与自动分组设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名指令长度与辅助模型是否属于已启用模型 |
@@ -1086,7 +1107,7 @@ npm run release:build
 
 `check:setup` 检查 setup 的参数与环境变量、TLS certificate、密码摘要与 HTTPS。`check:platform` 检查平台默认路径、release state、staging 与路径迁移。`check:release -- <artifact-dir>` 使用解压后的原生 artifact 执行 portable 安装 smoke，并确认服务重启后已有 auth cookie 仍有效；设置 `PI_ARK_SMOKE_ROLLBACK=1` 后还会覆盖版本切换与 rollback 的数据保留，Release workflow 使用该设置。
 
-`check:subagents` 使用真实 SDK Session 与受控模型响应，覆盖并发限制、图片引用、结果截取、历史分支、停止、删除、恢复与工具注册。`check:subagents-ui` 构建项目，并自动创建临时 HTTPS 实例，使用临时数据目录与独立端口执行任务面板和双向导航的 Chromium 检查。设置 `PI_ARK_CHECK_FULL_UI=1` 后，该临时实例还会执行现有的 `check:ui` 脚本。
+`check:subagents` 使用真实 SDK Session 与受控模型响应，覆盖并发限制、图片引用、结果截取、历史分支、停止、删除、恢复与工具注册，也覆盖 steering 消息结束委派等待后工具返回 `status: "running"`、子任务继续运行、结果只回送一次、Stop 取消分离委派的结果。`check:subagent-message` 使用同样的夹具，覆盖 steer 投递与子会话 transcript、interrupt 的中止与同一任务记录重发、queued 与 unknown 目标的拒绝、`isError` 规则；该脚本包含在 `check:behavior` 中。`check:subagents-ui` 构建项目，并自动创建临时 HTTPS 实例，使用临时数据目录与独立端口执行任务面板和双向导航的 Chromium 检查。设置 `PI_ARK_CHECK_FULL_UI=1` 后，该临时实例还会执行现有的 `check:ui` 脚本。
 
 `check:file-links` 覆盖路径解析、文件访问规则、分片识别、队列去重、内存缓存、持久化确认结果的装载与有效期以及取消。`check:file-links-ui` 使用独立实例检查原文首显、延迟确认期间的输入响应、文件及目录跳转、相对链接、刷新、新标签页与长消息的批量处理。
 

@@ -1,6 +1,6 @@
 import { FormEvent, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ClipboardEvent as ReactClipboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, FileText, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
 import { api, websocketUrl } from "../api";
 import { connectionWatchdogIntervalMs, isConnectionStale, reconnectDelay } from "../connection-retry";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../conversation";
@@ -19,7 +19,7 @@ import { SubagentBadge, SubagentList, SessionReference } from "./SubagentRun";
 import { QuestionCard } from "./QuestionCard";
 import { BackgroundQuestions } from "./BackgroundQuestions";
 import { ToolApprovalCard } from "./ToolApprovalCard";
-import { subagentCallTasks, subagentListItems, subagentResultTasks, subagentStateLabel, type SubagentCallTask } from "../subagent-view";
+import { subagentCallTasks, subagentElapsedMs, subagentListItems, subagentResultTasks, subagentStateLabel, type SubagentCallTask } from "../subagent-view";
 import { pinnedPiArkLink } from "../../../server/src/internal-links";
 
 const RoleLabels = createContext({ user: "User", assistant: "AI" });
@@ -268,6 +268,23 @@ function CompactOverview({ message }: { message: AgentMessage }) {
 /** What one card of a `subagent` call shows: the delegated task, its tool input and its stored result. */
 interface SubagentCard { task: SubagentCallTask; input: Record<string, unknown>; result?: SubagentRun["tasks"][number] }
 
+/** Start clock and running duration of one delegated task. Only this card re-renders on each tick. */
+function SubagentRuntime({ task }: { task: SubagentCallTask }) {
+  const running = task.state === "running";
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running || !task.startedAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, task.startedAt]);
+  const started = task.startedAt ? new Date(task.startedAt) : undefined;
+  const elapsed = subagentElapsedMs(task, now);
+  if (!started || !Number.isFinite(started.getTime()) || elapsed === undefined) return null;
+  const clock = started.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  return <span className="feed-tool-runtime"><span className="feed-tool-runtime-start"><time dateTime={task.startedAt} title={started.toLocaleString()}>{clock}</time><span aria-hidden="true">·</span></span><span className="feed-tool-runtime-elapsed">{formatCallDuration(Math.max(0, elapsed))}</span></span>;
+}
+
 /** One card per delegated task: the card opens that child Session and expands its own input and result. */
 function SubagentToolSummary({ task, status, open, onToggle }: { task?: SubagentCallTask; status: string; open: boolean; onToggle: () => void }) {
   const title = task?.title || "Subagent";
@@ -275,6 +292,7 @@ function SubagentToolSummary({ task, status, open, onToggle }: { task?: Subagent
     <span className="feed-tool-logo"><GitFork size={15} /></span>
     <strong>subagent</strong>
     <code className="feed-tool-title" title={title}>{title}</code>
+    {task && <SubagentRuntime task={task} />}
     <span className="feed-tool-status">{status}</span>
   </>;
   return <span className="feed-tool-split">
@@ -340,6 +358,12 @@ function AssistantError({ message }: { message: string }) {
   return <div className="feed-assistant-error" role="status"><TriangleAlert size={13} /><span>{message}</span></div>;
 }
 
+function ProjectInstructionsCard({ message, stateKey, disclosureOpen, onDisclosureChange }: { message: AgentMessage; stateKey: string; disclosureOpen?: boolean; onDisclosureChange: DisclosureChange }) {
+  const open = disclosureOpen ?? false;
+  const text = blocks(message.content).filter((block) => block.type === "text" && block.text).map((block) => block.text).join("\n\n");
+  return <details open={open} onToggle={(event) => { if (event.currentTarget.open !== open) onDisclosureChange(stateKey, event.currentTarget.open); }} className="feed-instructions-details"><summary><FileText size={13} /><span>Project instructions added to this session</span><small>{text.length} characters</small></summary><pre>{text || "No instruction text was recorded."}</pre></details>;
+}
+
 function FeedMessage({ message, hiddenCalls, idByMessage, resultByCall, targetMessageId, hideReasoning, canRollback, rollbackTargetId, disclosures, onDisclosureChange, onImageOpen, onCopyLink, onFork, onRollback }: { message: AgentMessage; hiddenCalls?: ReadonlySet<ContentBlock>; idByMessage: Map<AgentMessage, string | undefined>; resultByCall: Map<ContentBlock, AgentMessage>; targetMessageId?: string; hideReasoning: boolean; canRollback: boolean; rollbackTargetId?: string; disclosures: Record<string, boolean>; onDisclosureChange: DisclosureChange; onImageOpen: (source: string, alt: string) => void; onCopyLink: (messageId: string) => void; onFork: (entryId: string) => void; onRollback: (entryId: string) => void }) {
   const roles = useContext(RoleLabels);
   const subagentRuns = useContext(SubagentRunsContext);
@@ -348,6 +372,7 @@ function FeedMessage({ message, hiddenCalls, idByMessage, resultByCall, targetMe
   const messageIdentity = message.entryId || messageId || `${message.role}-${message.timestamp || "pending"}`;
   const textInfoKey = `info:${messageIdentity}`;
   const textInfoOpen = disclosures[textInfoKey] ?? false;
+  if (message.instructions === true) { const stateKey = `instructions:${messageIdentity}`; return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role="instructions" data-entry-id={message.entryId} className={`feed-source-message feed-instructions ${target ? "permalink-target" : ""}`}><ProjectInstructionsCard message={message} stateKey={stateKey} disclosureOpen={disclosures[stateKey]} onDisclosureChange={onDisclosureChange} /></article>; }
   if (message.role === "compactionSummary" || message.role === "branchSummary") { const stateKey = `tool:${messageIdentity}`; return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message ${target ? "permalink-target" : ""}`}><ToolFeedItem summaryMessage={message} messageId={messageId} target={target} stateKey={stateKey} disclosureOpen={disclosures[stateKey]} onDisclosureChange={onDisclosureChange} onImageOpen={onImageOpen} onCopyLink={onCopyLink} /></article>; }
   if (message.role === "toolResult") { if (message.toolName === "question_background") return null; const stateKey = `tool:${messageIdentity}`; return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message ${target ? "permalink-target" : ""}`}><ToolFeedItem result={message} messageId={messageId} target={target} stateKey={stateKey} disclosureOpen={disclosures[stateKey]} onDisclosureChange={onDisclosureChange} onImageOpen={onImageOpen} onCopyLink={onCopyLink} /></article>; }
   const isUser = message.role === "user";

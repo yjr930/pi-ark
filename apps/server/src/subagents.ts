@@ -6,7 +6,7 @@ import { internalMessageLink, internalSessionLink, parsePiArkLink, pinnedPiArkLi
 import { buildSessionDisplayMessages } from "./session-display.js";
 import type { SessionReader } from "./session-reader.js";
 import { SubagentStore } from "./subagent-store.js";
-import { isSubagentActive, type SubagentReference, type SubagentRun, type SubagentTask, type SubagentTaskInput, type SubagentTierSelection } from "./subagent-types.js";
+import { isSubagentActive, type SubagentReference, type SubagentRun, type SubagentTask, type SubagentTaskInput, type SubagentTierSelection, type SubagentUsage } from "./subagent-types.js";
 
 /** Minimum interval between persisted progress updates while tool output streams. */
 const PROGRESS_PUBLISH_INTERVAL_MS = 300;
@@ -23,12 +23,22 @@ export interface SubagentConfiguration {
 }
 /** What one delegation tier resolves to for a task: the child model, thinking level and the tier names to record. */
 export interface DelegationTarget { model: NonNullable<AgentSession["model"]>; thinkingLevel: AgentSession["thinkingLevel"]; tier: SubagentTierSelection }
+/** The `subagent` tool outcome: the finished run, or a snapshot of tasks that keep running. */
+export interface SubagentRunOutcome { run: SubagentRun; status: "settled" | "running" }
+export interface SubagentRunOptions {
+  /** Resolves when the parent Session has a queued steering message, ending the tool call early. */
+  steering?: () => Promise<void>;
+  /** Called once when a detached run finishes, with the armed delivery claimed. */
+  onDetachedResult?: (workspace: WorkspaceDefinition, parentSessionId: string, run: SubagentRun, toolCallId: string) => void;
+}
+export interface SubagentMessageResult { sessionId: string; status: "queued" | "interrupted" | "rejected"; reason?: string }
+interface CallEntry { early: Promise<SubagentRunOutcome>; continuation: Promise<SubagentRun> }
 
 async function applyDelegation(session: AgentSession, target: DelegationTarget): Promise<void> {
   if (session.model?.provider !== target.model.provider || session.model?.id !== target.model.id) await session.setModel(target.model);
   if (session.thinkingLevel !== target.thinkingLevel) session.setThinkingLevel(target.thinkingLevel);
 }
-interface TaskControl { controller: AbortController; session?: AgentSession; done: Promise<void>; finish: () => void }
+interface TaskControl { controller: AbortController; session?: AgentSession; pending?: { text: string }; done: Promise<void>; finish: () => void }
 interface SlotWaiter { parent: string; signal: AbortSignal; resolve: (release: () => void) => void; reject: (reason: unknown) => void; abort: () => void }
 
 class SubagentSlots {
@@ -74,8 +84,9 @@ class SubagentSlots {
 export class SubagentService {
   readonly store = new SubagentStore();
   private readonly slots: SubagentSlots;
-  private readonly calls = new Map<string, Promise<SubagentRun>>();
+  private readonly calls = new Map<string, CallEntry>();
   private readonly controls = new Map<string, { parent: string; control: TaskControl }>();
+  private readonly detached = new Map<string, "armed" | "delivered" | "cancelled">();
   private closing = false;
 
   constructor(private readonly reader: SessionReader, private readonly createSession: (workspace: WorkspaceDefinition, manager: SessionManager, configuration: SubagentConfiguration) => Promise<AgentSession>, private readonly onChange: (workspace: WorkspaceDefinition, run: SubagentRun) => void, private readonly openSession: (workspace: WorkspaceDefinition, sessionId: string) => Promise<AgentSession>, private readonly resolveDelegation: (workspace: WorkspaceDefinition, parent: AgentSession, tierNames: Array<string | undefined>) => Promise<DelegationTarget[]>, limits = { global: 8, parent: 4 }) {
@@ -88,21 +99,43 @@ export class SubagentService {
     return this.controls.has(this.key(workspace, sessionId));
   }
 
-  run(workspace: WorkspaceDefinition, parent: AgentSession, configuration: SubagentConfiguration, toolCallId: string, inputs: SubagentTaskInput[], signal?: AbortSignal, onUpdate?: (run: SubagentRun) => void): Promise<SubagentRun> {
+  private deliveryKey(workspace: WorkspaceDefinition, parentSessionId: string, toolCallId: string): string { return `${workspace.path}:${parentSessionId}:${toolCallId}`; }
+
+  /** Whether a detached delegation of this parent Session is still waiting to deliver its result. */
+  hasDetached(workspace: WorkspaceDefinition, parentSessionId: string): boolean {
+    const prefix = `${workspace.path}:${parentSessionId}:`;
+    return [...this.detached].some(([key, state]) => state === "armed" && key.startsWith(prefix));
+  }
+
+  /** Marks pending detached results of this parent Session so they are not delivered after it stopped. */
+  cancelDetached(workspace: WorkspaceDefinition, parentSessionId: string): void {
+    const prefix = `${workspace.path}:${parentSessionId}:`;
+    for (const [key, state] of this.detached) if (state === "armed" && key.startsWith(prefix)) this.detached.delete(key);
+  }
+
+  run(workspace: WorkspaceDefinition, parent: AgentSession, configuration: SubagentConfiguration, toolCallId: string, inputs: SubagentTaskInput[], signal?: AbortSignal, onUpdate?: (run: SubagentRun) => void, options?: SubagentRunOptions): Promise<SubagentRunOutcome> {
     if (this.closing) return Promise.reject(new Error("The server is shutting down"));
     if (!inputs.length || inputs.length > 8) return Promise.reject(new Error("Delegate between 1 and 8 tasks"));
     const key = `${this.key(workspace, parent.sessionId)}:${toolCallId}`;
     const existing = this.calls.get(key);
-    if (existing) return existing;
-    const operation = this.execute(workspace, parent, configuration, toolCallId, inputs, signal, onUpdate);
-    this.calls.set(key, operation);
-    return operation;
+    if (existing) return existing.early;
+    let settle!: (continuation: Promise<SubagentRun>) => void;
+    const continuation = new Promise<Promise<SubagentRun>>((resolve) => { settle = resolve; }).then((pending) => pending);
+    // The continuation settles after the tool call returned and must not surface as an unhandled rejection.
+    continuation.catch(() => undefined);
+    const early = this.execute(workspace, parent, configuration, toolCallId, inputs, signal, onUpdate, options, settle);
+    this.calls.set(key, { early, continuation });
+    early.catch((error: unknown) => { settle(Promise.reject(error)); });
+    return early;
   }
 
-  private async execute(workspace: WorkspaceDefinition, parent: AgentSession, configuration: SubagentConfiguration, toolCallId: string, inputs: SubagentTaskInput[], signal?: AbortSignal, onUpdate?: (run: SubagentRun) => void): Promise<SubagentRun> {
+  private async execute(workspace: WorkspaceDefinition, parent: AgentSession, configuration: SubagentConfiguration, toolCallId: string, inputs: SubagentTaskInput[], signal: AbortSignal | undefined, onUpdate: ((run: SubagentRun) => void) | undefined, options: SubagentRunOptions | undefined, settle: (continuation: Promise<SubagentRun>) => void): Promise<SubagentRunOutcome> {
     const records = await this.store.load(workspace);
     const existing = [...records.values()].find((run) => run.parentSessionId === parent.sessionId && run.toolCallId === toolCallId);
-    if (existing) return existing;
+    if (existing) {
+      settle(Promise.resolve(existing));
+      return { run: existing, status: "settled" };
+    }
     signal?.throwIfAborted();
     const targets = new Map<string, NonNullable<ReturnType<SubagentStore["findTask"]>>>();
     for (const input of inputs) {
@@ -153,13 +186,16 @@ export class SubagentService {
     const abort = () => { for (const control of controls) control.controller.abort(signal?.reason); };
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted || this.closing) abort();
+    let detached = false;
     const publish = async () => {
       const saving = this.store.save(workspace, run);
       const snapshot = structuredClone(run);
       await saving;
       this.onChange(workspace, run);
-      onUpdate?.(snapshot);
+      // Progress belongs to the tool call; a detached run must not write into it after it returned.
+      if (!detached) onUpdate?.(snapshot);
     };
+    let continued = false;
     try {
       await Promise.all(run.tasks.map(async (task, index) => {
         if (!targets.has(task.sessionId)) return;
@@ -176,14 +212,74 @@ export class SubagentService {
         if (this.controls.get(key)?.control === controls[index]) this.controls.delete(key);
         controls[index].finish();
       }));
-      const results = await Promise.allSettled(operations);
-      const failure = results.find((result) => result.status === "rejected");
-      if (failure?.status === "rejected") throw failure.reason;
-      return run;
+      // The controls and the abort bridge stay until every child task finished, also when the tool call returned early.
+      const continuation = Promise.allSettled(operations).then((results) => {
+        signal?.removeEventListener("abort", abort);
+        releaseControls();
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
+        return run;
+      });
+      continuation.catch(() => undefined);
+      continued = true;
+      settle(continuation);
+      if (options?.steering) {
+        const winner = await Promise.race([continuation.then(() => "settled" as const), options.steering().then(() => "steering" as const)]);
+        if (winner === "steering") {
+          const snapshot = structuredClone(run);
+          detached = true;
+          await publish();
+          this.armDetached(workspace, parent.sessionId, toolCallId);
+          void continuation.then((finished) => this.deliverDetached(workspace, parent.sessionId, finished, toolCallId, options.onDetachedResult)).catch(() => undefined);
+          return { run: snapshot, status: "running" };
+        }
+      }
+      return { run: await continuation, status: "settled" };
     } finally {
-      signal?.removeEventListener("abort", abort);
-      releaseControls();
+      if (!continued) {
+        signal?.removeEventListener("abort", abort);
+        releaseControls();
+      }
     }
+  }
+
+  private armDetached(workspace: WorkspaceDefinition, parentSessionId: string, toolCallId: string): void {
+    this.detached.set(this.deliveryKey(workspace, parentSessionId, toolCallId), "armed");
+  }
+
+  private deliverDetached(workspace: WorkspaceDefinition, parentSessionId: string, run: SubagentRun, toolCallId: string, onDetachedResult: SubagentRunOptions["onDetachedResult"]): void {
+    const key = this.deliveryKey(workspace, parentSessionId, toolCallId);
+    if (this.detached.get(key) !== "armed") return;
+    this.detached.delete(key);
+    onDetachedResult?.(workspace, parentSessionId, run, toolCallId);
+  }
+
+  /** Sends one message into running child Sessions of this parent, by steering or by interrupting the current round. */
+  async message(workspace: WorkspaceDefinition, parentSessionId: string, sessionIds: string[], text: string, mode: "steer" | "interrupt"): Promise<{ results: SubagentMessageResult[] }> {
+    await this.store.load(workspace);
+    if (this.closing) return { results: sessionIds.map((sessionId) => ({ sessionId, status: "rejected", reason: "unavailable" })) };
+    const results: SubagentMessageResult[] = [];
+    for (const sessionId of sessionIds) {
+      const source = this.store.findTask(workspace, sessionId);
+      if (!source || source.run.parentSessionId !== parentSessionId) { results.push({ sessionId, status: "rejected", reason: "unknown" }); continue; }
+      if (source.task.state === "queued") { results.push({ sessionId, status: "rejected", reason: "queued" }); continue; }
+      const control = this.controls.get(this.key(workspace, sessionId))?.control;
+      if (source.task.state !== "running" || !control?.session) { results.push({ sessionId, status: "rejected", reason: "finished" }); continue; }
+      if (mode === "interrupt") {
+        control.pending = { text };
+        await control.session.abort();
+        const current = this.controls.get(this.key(workspace, sessionId))?.control;
+        results.push(current === control && source.task.state === "running" ? { sessionId, status: "interrupted" } : { sessionId, status: "rejected", reason: "finished" });
+        continue;
+      }
+      try {
+        const disposition = await control.session.steer(text);
+        results.push(disposition === "queued" ? { sessionId, status: "queued" } : { sessionId, status: "rejected", reason: "handled" });
+      } catch (error) {
+        results.push({ sessionId, status: "rejected", reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { results };
   }
 
   private async executeTask(workspace: WorkspaceDefinition, run: SubagentRun, task: SubagentTask, control: TaskControl, configuration: SubagentConfiguration, delegation: DelegationTarget, publish: () => Promise<void>): Promise<void> {
@@ -193,7 +289,7 @@ export class SubagentService {
     const abortSession = () => { void control.session?.abort().catch(() => undefined); };
     let lastProgress: Promise<void> = Promise.resolve();
     let lastPublishedAt = 0;
-    let beforeUsage: ReturnType<AgentSession["getSessionStats"]> | undefined;
+    let usage: SubagentUsage | undefined;
     try {
       signal.throwIfAborted();
       const images: ImageContent[] = [];
@@ -241,26 +337,46 @@ export class SubagentService {
           lastProgress.catch(() => { control.controller.abort(new Error("Cannot save subagent progress")); });
         }
       });
-      const prompt = `[Delegated task]\n${task.task}\n\n[Expected result]\n${task.expectedResult}\n\n[Parent session]\n${run.parentLink}\n\n[Reference data]\n${JSON.stringify(task.references, null, 2)}\n\nRead references with read_pi_ark_link, passing their leafEntryId when present. Return your result in the final response.`;
-      beforeUsage = session.getSessionStats();
-      const previousEntries = new Set(session.sessionManager.getEntries().map((entry) => entry.id));
-      await session.prompt(prompt, { images, expandPromptTemplates: false });
-      await lastProgress;
-      const finalMessage = [...buildSessionDisplayMessages(session.sessionManager)].reverse().find((message) => message.role === "assistant" && !previousEntries.has(message.entryId));
-      const output = finalMessage?.role === "assistant" ? finalMessage.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n") : "";
-      const excerpt = truncateHead(output, { maxBytes: 4096, maxLines: 200 });
-      task.result = excerpt.content;
-      task.truncated = excerpt.truncated;
-      task.resultLeafEntryId = session.sessionManager.getLeafId() || undefined;
-      if (finalMessage) {
-        task.resultEntryId = finalMessage.entryId;
-        task.resultLink = pinnedPiArkLink(internalMessageLink(workspace.id, task.sessionId, finalMessage.messageId), task.resultLeafEntryId);
+      const referenceInstructions = `\n\n[Parent session]\n${run.parentLink}\n\n[Reference data]\n${JSON.stringify(task.references, null, 2)}\n\nRead references with read_pi_ark_link, passing their leafEntryId when present. Return your result in the final response.`;
+      let prompt = `[Delegated task]\n${task.task}\n\n[Expected result]\n${task.expectedResult}${referenceInstructions}`;
+      const totals: SubagentUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+      while (true) {
+        const beforeUsage = session.getSessionStats();
+        const previousEntries = new Set(session.sessionManager.getEntries().map((entry) => entry.id));
+        usage = totals;
+        await session.prompt(prompt, { images, expandPromptTemplates: false });
+        await lastProgress;
+        const stats = session.getSessionStats();
+        totals.input += stats.tokens.input - beforeUsage.tokens.input;
+        totals.output += stats.tokens.output - beforeUsage.tokens.output;
+        totals.cacheRead += stats.tokens.cacheRead - beforeUsage.tokens.cacheRead;
+        totals.cacheWrite += stats.tokens.cacheWrite - beforeUsage.tokens.cacheWrite;
+        totals.cost += stats.cost - beforeUsage.cost;
+        const finalMessage = [...buildSessionDisplayMessages(session.sessionManager)].reverse().find((message) => message.role === "assistant" && !previousEntries.has(message.entryId));
+        const output = finalMessage?.role === "assistant" ? finalMessage.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n") : "";
+        const excerpt = truncateHead(output, { maxBytes: 4096, maxLines: 200 });
+        task.result = excerpt.content;
+        task.truncated = excerpt.truncated;
+        task.resultLeafEntryId = session.sessionManager.getLeafId() || undefined;
+        if (finalMessage) {
+          task.resultEntryId = finalMessage.entryId;
+          task.resultLink = pinnedPiArkLink(internalMessageLink(workspace.id, task.sessionId, finalMessage.messageId), task.resultLeafEntryId);
+        }
+        if (signal.aborted || (finalMessage?.role === "assistant" && finalMessage.stopReason === "aborted")) task.state = "cancelled";
+        else if (finalMessage?.role !== "assistant" || finalMessage.stopReason !== "stop" || !output.trim()) {
+          task.state = "failed";
+          task.error = finalMessage?.role === "assistant" ? finalMessage.errorMessage || `Task ended with ${finalMessage.stopReason}` : "Task ended before producing a final response";
+        } else task.state = "completed";
+        // An interrupt aborted this round; the same task and child Session continue with the update text.
+        const pending = control.pending;
+        if (!pending || signal.aborted) break;
+        control.pending = undefined;
+        task.state = "running";
+        task.error = undefined;
+        task.updatedAt = new Date().toISOString();
+        await publish();
+        prompt = `[Delegated task update]\n${pending.text}\n\n[Original task]\n${task.task}\n\n[Expected result]\n${task.expectedResult}${referenceInstructions}`;
       }
-      if (signal.aborted || (finalMessage?.role === "assistant" && finalMessage.stopReason === "aborted")) task.state = "cancelled";
-      else if (finalMessage?.role !== "assistant" || finalMessage.stopReason !== "stop" || !output.trim()) {
-        task.state = "failed";
-        task.error = finalMessage?.role === "assistant" ? finalMessage.errorMessage || `Task ended with ${finalMessage.stopReason}` : "Task ended before producing a final response";
-      } else task.state = "completed";
     } catch (error) {
       task.state = signal.aborted ? "cancelled" : "failed";
       task.error = error instanceof Error ? error.message : String(error);
@@ -273,10 +389,7 @@ export class SubagentService {
       task.currentTool = undefined;
       task.finishedAt = new Date().toISOString();
       task.updatedAt = task.finishedAt;
-      if (control.session && beforeUsage) {
-        const stats = control.session.getSessionStats();
-        task.usage = { input: stats.tokens.input - beforeUsage.tokens.input, output: stats.tokens.output - beforeUsage.tokens.output, cacheRead: stats.tokens.cacheRead - beforeUsage.tokens.cacheRead, cacheWrite: stats.tokens.cacheWrite - beforeUsage.tokens.cacheWrite, cost: stats.cost - beforeUsage.cost };
-      }
+      if (control.session && usage) task.usage = { ...usage };
       await publish();
     }
   }
@@ -302,10 +415,10 @@ export class SubagentService {
   async dispose(): Promise<void> {
     this.closing = true;
     for (const { control } of this.controls.values()) control.controller.abort(new Error("The service is shutting down"));
-    await Promise.allSettled([...this.calls.values()]);
+    await Promise.allSettled([...this.calls.values()].map(({ early, continuation }) => Promise.allSettled([early, continuation])));
   }
 }
 
-export function subagentResult(run: SubagentRun) {
-  return { runId: run.id, tasks: run.tasks.map((task) => ({ sessionId: task.sessionId, title: task.title, state: task.state, result: task.result, truncated: task.truncated, error: task.error, sessionLink: task.sessionLink, resultLink: task.resultLink, leafEntryId: task.resultLeafEntryId, usage: task.usage })) };
+export function subagentResult(run: SubagentRun, status?: "settled" | "running") {
+  return { runId: run.id, ...(status ? { status } : {}), tasks: run.tasks.map((task) => ({ sessionId: task.sessionId, title: task.title, state: task.state, result: task.result, truncated: task.truncated, error: task.error, sessionLink: task.sessionLink, resultLink: task.resultLink, leafEntryId: task.resultLeafEntryId, usage: task.usage })) };
 }

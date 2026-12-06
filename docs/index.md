@@ -15,9 +15,11 @@
 | [Claude Code 调研：Memory](research-claude-code-memory.md) | 开发 | 项目指令、自动记忆、会话记录和上下文压缩（[资料时效](research-claude-code-memory.md#资料时效)、[从业者分析](research-claude-code-memory.md#从业者分析)） |
 | [Pi-Ark Memory 设计](design-memory.md) | 产品设计、开发 | Workspace 的长期经验、用户确认、按需召回和设计依据 |
 | [Agent 资源联合设计](design-agent-resources.md) | 产品设计、开发 | Skills、MCP、Extensions 与 Provider 插件的分层来源、启用管理、实现入口、内置 skill 与浏览器能力接入 |
+| [项目指令文件的注入设计](design-project-instructions.md) | 产品设计、开发 | AGENTS.md 与 CLAUDE.md 的扫描、会话消息注入、压缩后再次注入、设置项与显示卡片 |
 | [交互式提问工具](design-question-tool.md) | 产品设计、开发 | 提问工具的参数、两种挂起模式、答案通道、状态推导、子会话转交与界面 |
 | [删除指令审批](design-tool-approval.md) | 产品设计、开发 | 删除命令的识别范围、全局/Workspace 审批模式、自动拒绝、`tool_call` 拦截、审批状态、子会话转交与界面 |
 | [Session 自动命名与自动分组](design-auto-naming-and-grouping.md) | 产品设计、开发 | 检查点时机、名称来源、分组选择、辅助模型、设置项与失败处理（计划中） |
+| [委派期间的 steering 与子会话消息](design-subagent-steering.md) | 产品设计、开发 | 委派等待的 steering gate、子会话追加消息、中断重发、结果回送与生命周期保护 |
 
 ## 信息来源
 
@@ -40,9 +42,11 @@
 - Claude Code 调研分别记录 system prompt、agent 间的通信机制和 memory 设计，按官方文档、发布记录和带版本的第三方资料标明出处。
 - Pi-Ark Memory 设计记录跨 Session 的使用流程、借鉴依据和后续计划。
 - Agent 资源联合设计记录 Skills、MCP、Extensions 与 Provider 插件的资源模型、服务端与页面实现入口，以及内置 `browser`、`pdf`、`mcp-servers`、`skill-authoring` 与 `provider-plugins` skill、`playwright` server、MCP 密钥目录、用户扩展目录与 Provider 插件目录的接入。
+- 项目指令文件的注入设计记录 AGENTS.override.md、AGENTS.md 与 CLAUDE.md 的扫描、消息格式、注入规则、设置项、接口与显示卡片字段。
 - 交互式提问工具文档记录提问工具的参数、两种挂起模式、答案通道、状态推导、子会话转交与界面行为。
 - 删除指令审批文档记录删除命令的识别范围、全局/Workspace 审批模式、自动拒绝文本、拦截时机、审批状态、子会话转交与界面行为。
 - Session 自动命名与自动分组文档记录检查点、名称来源、分组选择、辅助模型、设置项与失败处理。
+- 委派期间的 steering 与子会话消息文档记录 steering gate、委派等待的分离、`subagent` 工具的结果字段、子会话追加消息工具、中断重发、结果回送，以及回送前后的刷新、回滚与删除判断。
 
 ## 维护检查表
 
@@ -57,3 +61,5 @@
 - 修改提问工具的参数、挂起行为、答案通道或问题卡片时，更新交互式提问工具文档、功能与交互设计、程序实现架构和使用手册。
 - 修改删除命令的识别范围、审批模式与作用域、自动拒绝文本、审批状态、接口或审批卡片时，更新删除指令审批文档、功能与交互设计、程序实现架构和使用手册。
 - 修改自动命名与自动分组的触发时机、名称来源规则、分组选择、辅助模型或设置项时，更新 Session 自动命名与自动分组文档、功能与交互设计、程序实现架构和使用手册。
+- 修改 steering gate 的判断、委派等待的分离、`subagent` 工具的结果字段、子会话追加消息或结果回送的时机，或调整回送前后的刷新、回滚与删除判断时，更新委派期间的 steering 与子会话消息文档、功能与交互设计、程序实现架构和使用手册。
+- 修改项目指令文件的发现、消息格式、注入时机、设置项、接口或显示卡片时，更新项目指令文件的注入设计文档、程序实现架构和 AGENTS.md 中的文档索引。

@@ -82,6 +82,8 @@ export const api = {
   saveWorkspaceApprovals: (workspaceId: string, settings: { useGlobal: boolean; deleteCommands?: import("./types").DeleteCommandApprovalMode; deleteCommandsDenyMessage?: string }) => request<import("./types").ApprovalSettingsView>(`/api/workspaces/${encodeURIComponent(workspaceId)}/approvals`, { method: "PUT", body: JSON.stringify(settings) }),
   globalSystemPrompt: () => request<{ content: string; systemPromptPath: string; appendSystemPromptPath: string }>("/api/settings/system-prompt"),
   saveGlobalSystemPrompt: (setting: import("./types").GlobalPreferences["agent"]["systemPrompt"]) => request<import("./types").GlobalPreferences>("/api/settings/system-prompt", { method: "PUT", body: JSON.stringify(setting) }),
+  projectInstructions: () => request<import("./types").ProjectInstructionsResponse>("/api/settings/project-instructions"),
+  saveProjectInstructions: (input: import("./types").ProjectInstructionsSettings) => request<import("./types").ProjectInstructionsResponse>("/api/settings/project-instructions", { method: "PUT", body: JSON.stringify(input) }),
   skills: (workspaceId: string) => request<import("./types").SkillsResponse>(`/api/skills?workspaceId=${encodeURIComponent(workspaceId)}`),
   saveSkillSelection: (selection: import("./types").SkillSelection) => request<import("./types").SkillsResponse>("/api/skills/selection", { method: "PUT", body: JSON.stringify(selection) }),
   reloadSkills: () => request<{ reloaded: number }>("/api/skills/reload", { method: "POST" }),

@@ -1,5 +1,6 @@
 import { sessionEntryToContextMessages, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { compactionStats, compactionTimings } from "./compaction-stats.js";
+import { PROJECT_INSTRUCTIONS_TYPE } from "./project-instructions-message.js";
 
 export const MAX_SESSION_MESSAGES = 10_000_000;
 export const STEERING_MESSAGE_TYPE = "pi-ark.steering";
@@ -40,8 +41,9 @@ export function buildSessionDisplayMessages(manager: SessionManager, getContextW
     const entryId = (entry.data as { entryId?: unknown }).entryId;
     if (typeof entryId === "string") steeringEntryIds.add(entryId);
   }
-  return branch.flatMap((entry) => sessionEntryToContextMessages(entry).filter((message) => message.role !== "system" && !(message.role === "custom" && !message.display)).map((message) => ({
+  return branch.flatMap((entry) => sessionEntryToContextMessages(entry).filter((message) => message.role !== "system" && (message.role !== "custom" || message.display || message.customType === PROJECT_INSTRUCTIONS_TYPE)).map((message) => ({
     ...message,
+    ...(message.role === "custom" && message.customType === PROJECT_INSTRUCTIONS_TYPE ? { instructions: true, customType: PROJECT_INSTRUCTIONS_TYPE } : {}),
     entryId: entry.id,
     messageId: sessionMessageId(manager.getSessionId(), entryIndexById.get(entry.id)!),
     ...(message.role === "user" && steeringEntryIds.has(entry.id) ? { steering: true } : {}),

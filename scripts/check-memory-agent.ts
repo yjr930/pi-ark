@@ -106,7 +106,9 @@ try {
   for (const request of proposalRequests) {
     assert.ok(request.tools.includes("memory_propose"));
     assert.equal(request.guide, `<${MEMORY_PROMPT_SECTION}>\n${MEMORY_PROACTIVE_PROMPT}\n</${MEMORY_PROMPT_SECTION}>`);
-    for (const input of [customSystem, customAppend, workspaceContext]) assert.ok(request.system.includes(input));
+    for (const input of [customSystem, customAppend]) assert.ok(request.system.includes(input));
+    assert.equal(request.system.includes(workspaceContext), false);
+    assert.ok(request.text.includes(workspaceContext));
   }
   assert.notEqual(workspaces.get(workspace.id).memoryStoreId, undefined, "The first proposal must allocate its Workspace store");
   const snapshot = (await app.inject(base)).json();

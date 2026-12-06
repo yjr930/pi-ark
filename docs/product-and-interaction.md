@@ -113,6 +113,12 @@ Server 初始 snapshot 默认只包含最新约 100 条 messages，并提供完�
 
 Agent settled 且缺少最后一条非工具内容的历史 turn 在 run collapse 后显示紧凑的 Response interrupted warning。该 turn 因 provider error 结束时，warning 在标题下方显示 Session 保存的 errorMessage；内容为空的失败 assistant message 在 AI 标题下显示同一错误，而不是空白回复。Automatic retry 进行期间，conversation 底部显示带 attempt 和错误原因的 Retrying warning，retry 完成后清除。运行结束后，Session status 为 error 时，chat header 的状态显示 Error，并在 tooltip 中给出保存的错误原因。
 
+### 项目指令卡片
+
+Pi-Ark 把项目指令作为一条消息放在 Session 中。这条消息不显示为 User 色带，没有头像、角色标签、消息操作、Rollback 与 fork 入口，用户不能在会话中撤回、编辑或改写它。会话中显示为一条低存在感的折叠行：文件图标、`Project instructions added to this session` 与字符数。
+
+折叠行默认收起，展开后在等宽文本块中显示实际发送给模型的完整文本，文本超过高度上限时在块内滚动。卡片使用比 User 色带更弱的边框与背景，permalink 指向这条消息时只加深卡片边框。对话分段不把这条消息当作 User turn 边界，也不把它归入 User 色带；会话开头的这条消息作为独立段落显示，资源重载与压缩后追加的副本位于对应的 AI response 段内。
+
 ### 工具展示
 
 Conversation renderer 将内容投影为 text 与 tool 两类 feed items。Text item 包含普通文字、图片和 reasoning，并直接显示在连续 feed 中；reasoning 使用较小字号和与普通 text 一致的行高。Global Hide reasoning 启用后，conversation 隐藏 reasoning disclosure 和内容，同时保留 Session history 中的原始 reasoning。含普通 text 或 image 的 assistant source message 在末尾显示操作行：已完成的 message 默认显示 Copy Markdown、Fork session 和 Info，流式 message 显示 Info。操作行的左侧显示该消息的时间，格式为 `YYYY-MM-DD HH:mm:ss`，使用浏览器所在的时区；操作按钮保留在右侧。只包含 reasoning 和 toolCall 的 message 不显示该操作行。Info 控制的信息栏默认折叠，展开后显示 source Message ID、内部链接、model、context 和 input/output token；流式 message 只显示当前可用的信息。
@@ -123,7 +129,7 @@ Tool item 在没有已保存 disclosure 状态时默认关闭；active Running �
 
 连续的工具调用按可见内容分组，默认保留最后 3 个 tool call；较早的调用通过 `show more tool calls (N)` 与 `show fewer tool calls` 展开或折叠，N 是被折叠调用的数量。一个 message 中的多个调用分别计数。Hide reasoning 开启后，分组会跳过隐藏的 thinking block，包括只包含 thinking 的独立 message，因此这些内容前后的连续调用归入同一分组。可见的 Reasoning、普通正文、图片、Compact、branch summary 和独立结果继续中断分组，含普通正文或图片的 message 保持原有显示。分组保留原始 message 与 permalink，展开状态随 Session UI cache 保留，较早调用的 permalink target 会在首次访问时展开对应分组。
 
-`subagent` tool 按任务渲染卡片，一次委派的每个任务各占一张卡片，卡片使用普通 tool row 2 倍的最小高度。卡片第一行的分支 logo、`subagent` 文字、任务标题与该任务的状态组成打开子会话的链接，链接到该任务的子 Session；第一行右侧的展开按钮切换这张卡片的工具输入与结果。子会话链接尚未到达时，第一行显示为普通行，展开按钮照常可用。`subagent` tool 独立于连续 tool call 的分组显示。包含 `subagent` 调用的 message 中断前后普通调用的连续分组，同一 message 中的混合调用按原顺序保留，同一 message 中的多个 `subagent` 调用各自显示一张卡片。
+`subagent` tool 按任务渲染卡片，一次委派的每个任务各占一张卡片，卡片使用普通 tool row 2 倍的最小高度。卡片第一行的分支 logo、`subagent` 文字、任务标题与该任务的状态组成打开子会话的链接，链接到该任务的子 Session；第一行右侧的展开按钮切换这张卡片的工具输入与结果。任务一旦开始运行，卡片第一行在任务标题与状态之间显示本地的启动时刻（`HH:MM:SS`）与已运行时长，例如 `10:23:45 · 72s`；启动时刻的 `title` 给出完整的本地日期与时间。运行中的卡片每秒更新一次时长，任务以 `completed`、`failed`、`cancelled` 或 `interrupted` 结束后改用结束时刻与启动时刻的差值，时长停止变化。尚未开始的任务（例如 `queued`）不显示这两项。视口宽度不超过 360 px 时，卡片保留时长并省略启动时刻，状态与展开按钮继续留在行内。子会话链接尚未到达时，第一行显示为普通行，展开按钮照常可用。`subagent` tool 独立于连续 tool call 的分组显示。包含 `subagent` 调用的 message 中断前后普通调用的连续分组，同一 message 中的混合调用按原顺序保留，同一 message 中的多个 `subagent` 调用各自显示一张卡片。
 
 Compact 的收起高度为普通 tool row 的 3 倍。收起时显示 Duration、Before、After、System prompt、Summary、Retained 和 Saved；After 与各组成的 token 用量使用 pi SDK 估算，并以 `≈` 标记。展开后显示 source Message ID、内部链接、压缩触发原因、生成摘要的 input/output token 用量，以及 pi 保存的 Markdown summary。耗时来自 Server 对后续压缩事件的记录。历史字段使用已有记录展示，空字段显示 `—`；System prompt 尚未记录时，After 显示已知部分并附加 `+ system`。compact 前的原始会话继续通过 earlier message 分页展示。
 
@@ -192,6 +198,18 @@ Agent 自带 `webfetch`，可以按 URL 读取网页正文。HTML 页面转换�
 
 Agent 可以通过 `subagent` 委派独立任务。每个任务必须指定当前 Session 模型预设中的档位，档位决定子 Session 的模型与 thinking level；档位为「与主会话相同」时沿用父 Session 的模型与 thinking level。子 Session 在同一个 Workspace 中工作；父 Agent 可以通过工具的可选 `sessionId` 继续向已有的子 Session 发送任务，已有的子 Session 保留自身的上下文，新一轮任务按该轮档位切换模型与 thinking level。每次委派支持 1–8 个任务，每个父 Session 同时执行的任务上限为 4，服务实例同时执行的任务上限为 8。
 
+委派进行中，用户提交一条 Steering 消息时，`subagent` 工具调用随即返回到对话中，卡片显示该任务仍在运行，子任务继续执行。父会话的模型读到这条 Steering 消息之后继续工作，用户因此可以在委派期间追加要求。子任务结束时，卡片按委派记录更新为 `completed`、`failed`、`cancelled` 或 `interrupted`。
+
+子任务全部结束后，父会话收到一条以 `[Delegation result]` 开头的 user message，其中列出每个任务的 `sessionId`、状态、结果摘录与结果链接。这条消息带 `Steering` 标签，并留在原委派所在的 run 内，之后的一轮回复也属于这个 run。父会话正在运行时，这条消息作为 Steering 消息排队，在当前回合的工具调用结束后生效；父会话空闲时，这条消息立即开始新一轮推理。
+
+父 Agent 可以用 `subagent_message` 向仍在运行的子会话追加消息。`mode` 为 `steer` 时，文本进入子会话的 steering 队列，子会话在当前工作结束后读到它；`mode` 为 `interrupt` 时，子会话当前一轮被中止，同一个子会话与同一条任务记录用这段文本重新开始。工具结果按目标返回 `queued`、`interrupted` 或 `rejected`，`rejected` 的 `reason` 取以下值：
+
+- `queued`：任务还没有开始运行。
+- `unknown`：目标不属于当前父会话。
+- `finished`：任务已经结束。
+- `handled`：输入处理消费了这段文本。
+- `unavailable`：服务正在关闭。
+
 存在 subagent 时，父会话的状态左侧显示分支 logo 与 `running / complete / total` 数量。数量按子 Session 合并，`running` 统计最新状态为 `running` 的子 Session，`complete` 统计最新状态为 `completed` 的子 Session，`total` 统计保留的子 Session。点击 logo 可以展开或收起 agent 列表。
 
 列表中每个 agent 使用一行，内容为标题、状态与最后更新时间，点击该行进入对应的子 Session。列表按最后更新时间倒序排列，最大高度为 `32vh` 与 `320 px` 中的较小值，溢出内容在列表内滚动。上方显示 `queued` 与 `running` 的 agent；底部的 Completed 分组包含 `completed`、`failed`、`cancelled` 与 `interrupted` 的 agent。Completed 初始折叠，出现新的结束状态时自动折叠，用户可以手动展开。再次委派后，对应的 agent 回到上方的活动列表，并沿用同一行与数量统计。
@@ -199,6 +217,10 @@ Agent 可以通过 `subagent` 委派独立任务。每个任务必须指定当�
 子会话的顶部显示 Parent Agent 栏，包含父会话的标题、运行状态与相同的 subagent 数量入口。点击父会话的标题可以返回当前父会话，Open parent request 定位本轮委派时的父消息。子会话的角色名称使用 `Parent Agent` 与 `SubAgent`，消息 header、sticky header 与消息信息栏使用相同名称；角色的配色与头像沿用原有样式，普通会话继续使用 `User` 与 `AI`。
 
 子会话的空消息状态显示 `SubAgent conversation`，并说明 Parent Agent 管理该会话。子 Session 始终隐藏 Composer，后续任务由父 Agent 的工具委派进入。运行中的子任务显示 `The parent is managing this task.`，并提供 Stop；父 Session 的 Stop 会停止其当前等待的子任务。浏览器重连后，snapshot 恢复最新的任务状态；服务中断后，遗留任务显示 `interrupted`。父子 Session 的关系独立于 Session group。
+
+子会话收到父 Agent 通过 `subagent_message` 追加的消息时，该消息显示为带 `Steering` 标签的 User 块，并位于子会话当前 run 的折叠区域内。`mode` 为 `interrupt` 时，被中止的一轮以中止状态保留在子会话的 transcript 中，以 `[Delegated task update]` 开头的消息排在其后，子 Session 与委派记录保持不变。
+
+存在待送达的委派结果时，父会话的 Stop 会停止仍在运行的子任务并取消尚未送达的结果，Rollback 与 `/reload` 按 Server 返回的原因提示等待。删除父 Session 会取消尚未送达的委派结果；删除子 Session 会把对应的任务记录标记为已删除，委派记录继续保留。
 
 引用与结果链接可以携带 `leafEntryId`，用于保留当时的历史分支。历史页面显示 Historical conversation branch 与 Open current conversation，用户可以切换到当前对话。页面中的内部 Session 或 Message 链接在应用内跳转；带修饰键的点击可以使用浏览器的新标签页操作。历史页面复制的消息链接保留分支参数。
 
@@ -210,7 +232,7 @@ Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩
 
 `/autoname` 立即对当前 Session 发起一次命名请求，命令不接受参数。它不受自动命名开关与手动改名限制，也不会修改后续检查点的记录。请求期间标题旁显示 `Naming session…`；完成后标题与侧栏条目更新，状态行短暂显示 `Session title updated`，失败时显示 `Naming failed` 和原因。Session 正在运行、正在压缩或正在提交附件时，页面提示等待本轮结束。
 
-`/reload` 用于当前空闲的主 Session。选中候选并插入后，再按 Enter 提交，命令不接受参数。这项会话操作不产生模型回合。请求期间，conversation 末尾立即出现 `Reloading session resources` 进度行，标题旁同时显示 `Reloading session resources…`；完成后进度行更新为 `Session resources reloaded` 并显示耗时，标题旁短暂显示结果。失败时进度行显示 `Reload failed` 和原因。Session 还有待处理事项（活动回合、队列消息或待答问题）时，页面提示处理后重试。
+`/reload` 用于当前空闲的主 Session。选中候选并插入后，再按 Enter 提交，命令不接受参数。这项会话操作不产生模型回合。请求期间，conversation 末尾立即出现 `Reloading session resources` 进度行，标题旁同时显示 `Reloading session resources…`；完成后进度行更新为 `Session resources reloaded` 并显示耗时，标题旁短暂显示结果。失败时进度行显示 `Reload failed` 和原因。Session 还有待处理事项（活动回合、队列消息、待答问题或待送达的委派结果）时，页面提示处理后重试。
 
 ### Session 操作进度
 
@@ -252,7 +274,7 @@ Session 正在运行时，新 message 默认进入 Follow-up queue。Web 在提�
 
 Rollback 按钮显示在当前分支最后一条可回退的 user message 上。正常完成的 AI response 使用最后一条完成的 assistant output 作为 rollback target；settled 且显示 Response interrupted 的 response 使用该 turn 最后的 assistant/tool message 作为 fallback target，因此对应 User message 也可以 Rollback。确认后，Pi-Ark 将当前分支移动到该 user turn 之前，将 user message 文本放回 composer，并显示 Restore message。
 
-Rollback 只改变 conversation branch，不修改 Workspace 文件。用户可以恢复原分支，也可以编辑 composer 后发送替代 message；发送新 message 后，Restore message 消失。
+Rollback 只改变 conversation branch，不修改 Workspace 文件。用户可以恢复原分支，也可以编辑 composer 后发送替代 message；发送新 message 后，Restore message 消失。存在待送达的委派结果时，Rollback 与 Restore 返回等待提示。
 
 ### Session information
 
@@ -290,7 +312,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
 - Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model、default thinking level 和 default prompt cache retention。
-- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
+- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Project instructions（读取项目指令文件的开关、检测到的文件清单、附加文本与注入文本预览）、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
 - MCP：MCP server 列表、启用开关、连接状态、诊断与浏览器运行时。
@@ -302,7 +324,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 Keep line breaks（按原文换行）默认开启，会话和 Markdown 文件中的普通文本会按原文的单次换行显示。关闭后，同一段落内的普通换行合并显示，空行继续分隔段落。该设置在切换后立即保存并应用到当前页面，刷新后保留选择。
 
-Settings 在首次访问后保留在当前页面的内存中。页面切换保留已加载的数据、所选类别、各类别的滚动位置和草稿（提示词与 Terminal shell 设置）。模型数据独立加载；effective prompt preview 在展开时加载；Skills、MCP 与 Extensions 数据在首次进入对应类别时加载；Terminal shell 设置在首次进入 Terminal 类别时加载；release 信息在首次进入 Maintenance 时加载。Refresh settings 主动重新读取当前类别需要的数据；在 Terminal 类别中刷新时，页面更新 Server 配置与 profiles，同时保留尚未保存的草稿和刷新期间的新编辑内容。离开 Settings 时，页面清空尚未提交的 API key，并暂停 subscription 登录的轮询。
+Settings 在首次访问后保留在当前页面的内存中。页面切换保留已加载的数据、所选类别、各类别的滚动位置和草稿（提示词与 Terminal shell 设置）。模型数据独立加载；Project instructions 在首次进入 Settings 时加载，在 Agent behavior 类别中由 Refresh settings 重新读取；effective prompt preview 在展开时加载；Skills、MCP 与 Extensions 数据在首次进入对应类别时加载；Terminal shell 设置在首次进入 Terminal 类别时加载；release 信息在首次进入 Maintenance 时加载。Refresh settings 主动重新读取当前类别需要的数据；在 Terminal 类别中刷新时，页面更新 Server 配置与 profiles，同时保留尚未保存的草稿和刷新期间的新编辑内容。离开 Settings 时，页面清空尚未提交的 API key，并暂停 subscription 登录的轮询。
 
 模型 checkbox 使用填色表示启用，使用空白状态表示关闭。切换非默认模型的启用状态时，页面保留当前的 default model 和 Default thinking level。关闭 default model 时，页面选择模型列表中第一个仍启用的模型作为新 default，并将 thinking level 调整为新 default 支持的等级。最后一个启用的模型保持启用，并显示 Select at least one model 提示。Models & providers 下方的 Model presets 卡片维护全局预设。顶部以文字显示当前默认预设的名称，右侧提供 Add preset。预设名称以一行按钮列表展示，每个按钮带档位数量；选中一个预设后，下方只显示该预设的卡片。卡片在查看状态以文字列出轨位名、给 Agent 看的描述文字、模型与 thinking level，右上角提供 Edit。进入编辑状态后可以改名、修改档位字段、增删档位、删除预设，底部提供 Cancel 与 Save presets。卡片标题右侧的五角星把该预设设为全局默认；默认预设的五角星保持点亮，点击其他预设的五角星会进入编辑状态，保存后生效。模型选择中的 Same as main Session 表示沿用主会话的模型与 thinking level，此时 thinking level 显示 Inherits main Session；选择具体模型后该档位必须选择 thinking level。档位名在预设内不重复，Agent 用它在 `subagent` 参数中指定档位；描述文字随档位一起出现在 `subagent` 工具说明中。Save presets 在存在未填写的名称、描述或 thinking level 时保持不可操作，保存后广播新的预设并重载空闲 Session 的档位菜单。至少保留一个预设与每个预设的一个档位。Models & providers 下方的 Prompt cache retention 卡片提供 Default retention 选择，选中 short 或 long 后立即保存，作为没有 Session 覆盖时的默认值；已有 Session 在 Session information 中单独设置的值不被覆盖。
 
@@ -312,9 +334,17 @@ Models shown in Pi-Ark 标题行在标题说明右侧依次提供 Provider 筛�
 
 Provider 状态行显示插件名称，并提供 Disconnect 与 Delete provider。Disconnect 只删除该实例保存的 API key，保留实例与插件；Delete provider 删除实例、API key 与该实例在模型清单中的选择，其他 Provider 的已启用模型保持启用，Provider 插件文件保留。Provider 插件本身通过文件安装与卸载，由 Agent 使用 `provider-plugins` skill 操作，Extensions 页面不管理 Provider 插件。Right Code 插件默认提供 `https://rightapi.io` 的地址与协议映射；每个渠道创建一个实例并使用该渠道的 API key，Refresh models 请求 `https://rightapi.io/v1/models`，并用 `https://rightapi.io/models/public` 补充价格、上下文窗口与支持的协议。
 
-Settings 默认在选择、切换或输入完成后立即保存，页面底部不提供统一 Save 操作。Theme 在选择时立即预览并写入服务配置；模型 checkbox、default model、default thinking level 和 Agent defaults 在选择后保存。Manage Provider 选择器用于切换当前管理的 Provider，展开后顶部提供搜索框，按 Provider 名称、标识、认证状态和说明匹配输入的字符串。新 Session 的 default 由模型行右侧的星标决定。API key 与 Global system prompt append 需要用户确认，因此 Save 和 Cancel 显示在各自的 section 内。Terminal 的自定义程序、附加参数和环境变量通过 Save shell settings 提交，Cancel 恢复已保存的配置；选择普通 shell profile 且其他字段保持已保存内容时，选择结果立即保存。pi 保存 API key 和 OAuth credential，浏览器接收 credential 状态与来源。使用保存 credential 的 Provider 显示 Disconnect；确认后，Pi-Ark 删除该 credential，并从仍可用的已勾选模型中保留 default，或选择第一个仍可用模型。需要安装实例标识的 subscription login 由 Server 自动生成并复用 Global device ID，页面省略该输入项。同一个 Provider 再次启动 subscription login 时，Server 会取消此前仍在等待的登录，使新的登录 flow 可以继续。
+Settings 默认在选择、切换或输入完成后立即保存，页面底部不提供统一 Save 操作。Theme 在选择时立即预览并写入服务配置；模型 checkbox、default model、default thinking level 和 Agent defaults 在选择后保存。Manage Provider 选择器用于切换当前管理的 Provider，展开后顶部提供搜索框，按 Provider 名称、标识、认证状态和说明匹配输入的字符串。新 Session 的 default 由模型行右侧的星标决定。API key、Global system prompt append 与 Project instructions 需要用户确认，因此 Save 和 Cancel 显示在各自的 section 内。Terminal 的自定义程序、附加参数和环境变量通过 Save shell settings 提交，Cancel 恢复已保存的配置；选择普通 shell profile 且其他字段保持已保存内容时，选择结果立即保存。pi 保存 API key 和 OAuth credential，浏览器接收 credential 状态与来源。使用保存 credential 的 Provider 显示 Disconnect；确认后，Pi-Ark 删除该 credential，并从仍可用的已勾选模型中保留 default，或选择第一个仍可用模型。需要安装实例标识的 subscription login 由 Server 自动生成并复用 Global device ID，页面省略该输入项。同一个 Provider 再次启动 subscription login 时，Server 会取消此前仍在等待的登录，使新的登录 flow 可以继续。
 
 Update Pi-Ark 根据当前操作系统与 architecture 安装完整的 release artifact，其中包含经过同一版本检查的 Pi-Ark、pi-coding-agent、pi-ai 和 native dependencies。更新过程保留 Global data 与 Workspace data，并将当前 release 记录为 previous release；POSIX 切换 `current` symlink，Windows 更新 `release-state.json`。点击 Update to `<version>` 打开确认对话框，点击 Update Pi-Ark 后对话框切换为检查、下载、校验、安装和重启五个步骤。下载步骤显示进度条、已下载大小、总大小与百分比；校验和安装步骤显示当前处理的 release 版本。安装完成后对话框停在重启步骤，并显示 Restart now 按钮和「点击后 5 秒重启」的说明。点击 Restart now 后按钮显示 5 秒倒计时，倒计时结束调用重启接口；Server 正常关闭，后台管理器或 Linux systemd 下的 supervisor 从当前 release 重新启动并执行 health check，启动检查失败时恢复 previous release。重启期间对话框显示 Restarting Pi-Ark，页面在新进程响应 `/api/health` 后自动刷新。关闭对话框后，尚未执行的重启在 Maintenance 中以 Restart to update 按钮继续。更新失败时对话框显示失败的步骤与错误信息，并提供 Try again 重新执行。Roll back 将当前与上一 release 对调。Maintenance 从相同的 release state 显示 previous release，并提供稳定 CLI 的完整 Node 调用命令。Development checkout 和带 `dev` prerelease 的本机安装会显示 development 状态；development build 不显示 stable update 操作。
+
+### Project instructions
+
+**Settings → Agent behavior → Project instructions** 管理会话中注入的项目指令。区块包含读取开关、检测到的文件列表、附加文本编辑区、注入文本预览与 Save project instructions。
+
+读取开关控制 Pi-Ark 是否读取 Workspace 及其父目录中的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件。关闭读取后，新建 Session、资源重载与下一次压缩都不再注入这条消息，附加文本也不发送。Detected files 逐行显示文件的绝对路径、字符数与 `empty` 标记；文件内容只有空白时字符数为 0 并显示 `empty`。没有检测到文件时，列表位置显示说明文字。
+
+Additional instructions after the generated text 使用代码编辑样式的文本框，内容追加在生成的文件清单与优先级说明之后。Preview injected instructions 展开后显示将要注入的完整文本。开关与附加文本都需要 Save project instructions 确认，保存结果显示在页面顶部；Cancel 恢复已保存的内容，保存失败时区块内显示原因。设置对下一个新建 Session、资源重载与下一次压缩生效；资源重载时 Pi-Ark 追加一条新的项目指令消息，会话里因此出现第二张项目指令卡片。
 
 ### Session automation
 
@@ -360,7 +390,7 @@ Refresh 重新读取扩展目录与加载结果，然后批量刷新符合条件
 
 ### 配置的生效方式
 
-pi 加载 Global prompt 资源后加入 Global system prompt append。Pi-Ark 在创建 Session runtime 或执行 [`/reload`](#composer) 时重新读取这项设置。文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）在父子 Session 新建和恢复时统一启用，effective prompt preview 使用相同的文件与搜索工具。父子 Session 自带 `read_pi_ark_link`，父 Session 还自带 `subagent`，子 Session 的后续委派由父 Session 组织。
+pi 加载 Global prompt 资源后加入 Global system prompt append。Pi-Ark 在创建 Session runtime 或执行 [`/reload`](#composer) 时重新读取这项设置。文件与搜索工具（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）在父子 Session 新建和恢复时统一启用，effective prompt preview 使用相同的文件与搜索工具。父子 Session 自带 `read_pi_ark_link`，父 Session 还自带 `subagent` 与 `subagent_message`，子 Session 的后续委派由父 Session 组织。
 
 保存 Skill 选择、修改 MCP server 的启用状态或点击 Extensions 的 Refresh 后，Server 批量更新符合条件的空闲 Session。正在运行的 Session 继续使用当前资源。新建 Session 使用最新资源。
 

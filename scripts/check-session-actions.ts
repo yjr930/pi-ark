@@ -175,8 +175,8 @@ try {
   const pagedSocket = { readyState: 1, OPEN: 1, send: (payload: string) => pagedPayloads.push(payload) };
   const disconnectPaged = await agents.connect(workspace, pagedSession.id, pagedSocket as never);
   const initialPage = JSON.parse(pagedPayloads.at(-1)!).session;
-  assert.equal(initialPage.messageNumberOffset, 22);
-  assert.equal(initialPage.totalDisplayMessages, 122);
+  assert.equal(initialPage.messageNumberOffset, 23);
+  assert.equal(initialPage.totalDisplayMessages, 123);
   assert.equal(initialPage.hasEarlierMessages, true);
   assert.equal(initialPage.messages.length, 100);
   assert.equal(initialPage.messages[0].content, "Question 12");
@@ -184,7 +184,7 @@ try {
   const expandedPage = JSON.parse(pagedPayloads.at(-1)!).session;
   assert.equal(expandedPage.messageNumberOffset, 0);
   assert.equal(expandedPage.hasEarlierMessages, false);
-  assert.equal(expandedPage.messages.length, 122);
+  assert.equal(expandedPage.messages.length, 123);
   disconnectPaged();
   const targetMessageId = service.snapshotMessages(pagedHandle)[5].messageId;
   const targetPayloads: string[] = [];
@@ -229,7 +229,9 @@ try {
   service.onEvent(snapshotHandle, { type: "compaction_end", reason: "threshold", aborted: true, willRetry: false });
   assert.equal(compactManager.getEntryCount(), afterMeasuredCompaction);
   service.onEvent(snapshotHandle, { type: "compaction_end", reason: "manual", result: { summary: "Measured compaction" }, aborted: false, willRetry: false });
-  assert.equal(compactManager.getEntryCount(), afterMeasuredCompaction);
+  assert.equal(compactManager.getEntryCount(), afterMeasuredCompaction + 1);
+  const compactionLeaf = compactManager.getLeafEntry();
+  assert.equal(compactionLeaf?.type === "custom_message" ? compactionLeaf.customType : undefined, "pi-ark.project-instructions");
   await agents.dispose();
   console.log("session action checks passed");
 } finally {

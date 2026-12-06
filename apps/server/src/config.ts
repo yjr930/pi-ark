@@ -9,7 +9,9 @@ import { normalizeTerminalSettings, resolveTerminalShell, validateTerminalSettin
 import { DEFAULT_DELETE_COMMAND_DENY_MESSAGE, normalizeDeleteCommandDenyMessage, parseDeleteCommandApprovalMode, type DeleteCommandApprovalSettings } from "./tool-approvals.js";
 import { defaultModelPresetSettings, normalizeModelPresetSettings, type ModelPresetSettings } from "./model-presets.js";
 import { normalizeSessionAutomationSettings, type SessionAutomationSettings } from "./session-automation-settings.js";
+import { normalizeProjectInstructionsSettings, validateProjectInstructionsSettings, type ProjectInstructionsSettings } from "./project-instructions-settings.js";
 export type { SessionAutomationModelReference, SessionAutomationSettings } from "./session-automation-settings.js";
+export type { ProjectInstructionsSettings } from "./project-instructions-settings.js";
 export type { CacheRetentionValue } from "./cache-retention.js";
 export type { ModelPreset, ModelPresetModelReference, ModelPresetSettings, ModelPresetTier, PresetThinkingLevel } from "./model-presets.js";
 export type { MemorySettings } from "./memory-settings.js";
@@ -40,7 +42,7 @@ export interface SkillSelection {
 export type ApprovalSettings = DeleteCommandApprovalSettings;
 
 export interface GlobalPreferences {
-  agent: { systemPrompt: { append: string } };
+  agent: { systemPrompt: { append: string }; projectInstructions: ProjectInstructionsSettings };
   files: { showHiddenFiles: boolean; maxPreviewSizeMb: number };
   terminal: TerminalSettings;
   skills: SkillSelection;
@@ -178,7 +180,10 @@ export function validateSkillSelection(input: unknown): SkillSelection {
 function normalizeGlobalPreferences(input?: Partial<GlobalPreferences>): GlobalPreferences {
   const size = input?.files?.maxPreviewSizeMb;
   return {
-    agent: { systemPrompt: { append: typeof input?.agent?.systemPrompt?.append === "string" ? input.agent.systemPrompt.append : "" } },
+    agent: {
+      systemPrompt: { append: typeof input?.agent?.systemPrompt?.append === "string" ? input.agent.systemPrompt.append : "" },
+      projectInstructions: normalizeProjectInstructionsSettings(input?.agent?.projectInstructions),
+    },
     files: { showHiddenFiles: input?.files?.showHiddenFiles ?? true, maxPreviewSizeMb: Number.isInteger(size) && size! >= 1 && size! <= 100 ? size! : 10 },
     terminal: normalizeTerminalSettings(input?.terminal),
     skills: normalizeSkillSelection(input?.skills),
@@ -320,6 +325,15 @@ export async function saveGlobalSystemPrompt(input: GlobalPreferences["agent"]["
   const next = await updateGlobalConfig((current) => {
     const preferences = normalizeGlobalPreferences(current.preferences);
     return { ...current, preferences: { ...preferences, agent: { ...preferences.agent, systemPrompt: { append: input.append } } } };
+  });
+  return next.preferences;
+}
+
+export async function saveGlobalProjectInstructions(input: GlobalPreferences["agent"]["projectInstructions"]): Promise<GlobalPreferences> {
+  const projectInstructions = validateProjectInstructionsSettings(input);
+  const next = await updateGlobalConfig((current) => {
+    const preferences = normalizeGlobalPreferences(current.preferences);
+    return { ...current, preferences: { ...preferences, agent: { ...preferences.agent, projectInstructions } } };
   });
   return next.preferences;
 }

@@ -5,7 +5,7 @@ import { clearSessionCache, flushSessionCache, formatCacheSize, getSessionCacheS
 import { themes } from "../theme";
 import { FONT_LEVELS, FONT_SCALE_STEP, MAX_FONT_SCALE, MIN_FONT_SCALE, levelPixels } from "../typography";
 import type { AppearanceSettings } from "../appearance";
-import type { GlobalSettings, ModelPreferences, ModelPresetSettings, ProviderPluginsResponse, ReleaseInfo, SubscriptionAuthFlow, GlobalPreferences, Workspace } from "../types";
+import type { GlobalSettings, ModelPreferences, ModelPresetSettings, ProjectInstructionsResponse, ProviderPluginsResponse, ReleaseInfo, SubscriptionAuthFlow, GlobalPreferences, Workspace } from "../types";
 import { Select } from "./Select";
 import { ModelPresetEditor } from "./ModelPresetSettings";
 import { ReleaseUpdateDialog } from "./ReleaseUpdateDialog";
@@ -17,6 +17,7 @@ import { SkillsSettings } from "./SkillsSettings";
 import { SubscriptionLogin } from "./SubscriptionLogin";
 import { TerminalSettings } from "./TerminalSettings";
 import { SessionAutomationSettings } from "./SessionAutomationSettings";
+import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
 import type { TerminalSettingsHandle } from "./TerminalSettings";
 
 const categories = [
@@ -82,6 +83,7 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
   const [releaseUpdateOpen, setReleaseUpdateOpen] = useState(false);
   const [releaseRollbackOpen, setReleaseRollbackOpen] = useState(false);
   const [globalSystemPrompt, setGlobalSystemPrompt] = useState({ content: "", systemPromptPath: "", appendSystemPromptPath: "" });
+  const [projectInstructions, setProjectInstructions] = useState<ProjectInstructionsResponse | null>(null);
   const [promptRefreshing, setPromptRefreshing] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
@@ -138,6 +140,7 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
       setSubscriptionMode(Boolean(result.providers.find((provider) => provider.id === result.provider)?.usingSubscription));
     }).catch((reason) => { if (current) setNotice({ kind: "error", text: reason.message }); }).finally(() => { if (current) setLoading(false); });
     void api.modelPreferences().then((result) => { if (current) setModelPreferences(result); }).catch((reason) => { if (current) setNotice({ kind: "error", text: reason.message }); });
+    void api.projectInstructions().then((result) => { if (current) setProjectInstructions(result); }).catch((reason) => { if (current) setNotice({ kind: "error", text: reason.message }); });
     return () => { current = false; };
   }, []);
 
@@ -166,8 +169,9 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
     setSaving(true); setNotice(null);
     try {
       if (category === "agent") await approvalSettingsRef.current?.refresh();
-      const [result, models] = await Promise.all([api.globalSettings(), api.modelPreferences()]);
+      const [result, models, instructions] = await Promise.all([api.globalSettings(), api.modelPreferences(), category === "agent" ? api.projectInstructions() : Promise.resolve(null)]);
       setGlobal(result); setModelPreferences(models); setPromptDraft(result.agent.systemPrompt.append);
+      if (instructions) setProjectInstructions(instructions);
       if (category === "maintenance") setRelease(await api.releaseInfo());
     } catch (reason) { setNotice({ kind: "error", text: reason instanceof Error ? reason.message : "Cannot refresh settings" }); }
     finally { setSaving(false); }
@@ -622,6 +626,7 @@ export function Settings({ active, appearance, onAppearanceChange, memoryCategor
               <div className="system-prompt-view"><div className="system-prompt-toolbar"><span className="system-prompt-mode">Effective system prompt</span><button type="button" className="secondary-button system-prompt-edit" disabled={promptRefreshing} onClick={() => void refreshGlobalPrompt()}>{promptRefreshing ? <LoaderCircle size={13} /> : <RefreshCw size={13} />}Refresh</button></div><pre>{promptRefreshing ? "Loading effective prompt…" : globalSystemPrompt.content || "Refresh to load the effective prompt."}</pre></div>
             </details>
           </section>
+          {projectInstructions && <ProjectInstructionsSettings settings={projectInstructions.settings} files={projectInstructions.files} preview={projectInstructions.preview} disabled={saving} onSaved={(response, message) => { setProjectInstructions(response); setNotice({ kind: "success", text: message }); }} />}
           {global && modelPreferences && <SessionAutomationSettings settings={global.sessionAutomation} models={modelPreferences.models} disabled={saving} onSaved={(settings, message) => { setGlobal((current) => current ? { ...current, sessionAutomation: settings } : current); setNotice({ kind: "success", text: message }); }} />}
           <section className="settings-section">
             <div className="settings-section-title"><SlidersHorizontal size={17} /><div><h3>Agent defaults</h3><p>Conversation behavior shared by all workspaces.</p></div></div>

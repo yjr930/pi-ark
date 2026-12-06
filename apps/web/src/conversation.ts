@@ -46,6 +46,10 @@ function isSteeringUser(message: AgentMessage): boolean {
   return message.role === "user" && message.steering === true;
 }
 
+function isInstructionsMessage(message: AgentMessage): boolean {
+  return message.instructions === true;
+}
+
 export type ToolCallGroup = { type: "message"; message: AgentMessage } | { type: "tools"; messages: AgentMessage[]; calls: ContentBlock[] };
 
 export function buildToolCallGroups(messages: AgentMessage[], pairedResults: ReadonlySet<AgentMessage>, hideReasoning = false): ToolCallGroup[] {
@@ -80,6 +84,11 @@ export function buildConversationSegments(messages: AgentMessage[], active: bool
   const segments: ConversationSegment[] = [];
   let index = 0;
   while (index < messages.length) {
+    if (isInstructionsMessage(messages[index])) {
+      segments.push({ type: "message", message: messages[index], key: `instructions-${index}` });
+      index += 1;
+      continue;
+    }
     const turnStart = index;
     while (index < messages.length && messages[index].role === "user" && !isSteeringUser(messages[index])) {
       segments.push({ type: "message", message: messages[index], key: `user-${index}` });

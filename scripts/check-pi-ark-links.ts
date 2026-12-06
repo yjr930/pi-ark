@@ -10,6 +10,7 @@ import { buildSessionDisplayMessages } from "../apps/server/src/session-display.
 import { MAX_LINK_RESULT_BYTES, serializeLinkResult, SessionReader } from "../apps/server/src/session-reader.ts";
 import { createReadPiArkLinkTool, READ_PI_ARK_LINK } from "../apps/server/src/agent-tools/read-pi-ark-link.ts";
 import { WEBFETCH } from "../apps/server/src/agent-tools/webfetch.ts";
+import { SUBAGENT_MESSAGE } from "../apps/server/src/agent-tools/subagent-message.ts";
 import { WorkspaceService } from "../apps/server/src/workspaces.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-link-reader-"));
@@ -170,7 +171,7 @@ try {
     const opened = await agents.create(workspace);
     const internals = agents as unknown as { handles: Map<string, { session: import("@earendil-works/pi-coding-agent").AgentSession }>; onEvent(handle: unknown, event: unknown): void };
     const handle = internals.handles.get(`${workspace.id}:${opened.id}`)!;
-    const expectedTools = ["read", "bash", "edit", "write", "ls", "grep", "find", READ_PI_ARK_LINK, WEBFETCH, "subagent", "question", "question_background"].sort();
+    const expectedTools = ["read", "bash", "edit", "write", "ls", "grep", "find", READ_PI_ARK_LINK, WEBFETCH, "subagent", SUBAGENT_MESSAGE, "question", "question_background"].sort();
     assert.deepEqual(handle.session.getActiveToolNames().sort(), expectedTools);
     assert.match(handle.session.systemPrompt, /Legacy configuration append/);
     const other = await agents.create(otherWorkspace);
@@ -188,7 +189,9 @@ try {
     handle.session.sessionManager.appendMessage({ role: "user", content: "Current Session content", timestamp: 700 });
     const selfLeaf = handle.session.sessionManager.getLeafId();
     const self = await registered.execute("self-check", { link: internalSessionLink(workspace.id, opened.id) });
-    assert.equal(self.content[0].type === "text" && JSON.parse(self.content[0].text).messages[0].content, "Current Session content");
+    const selfMessages = self.content[0].type === "text" ? JSON.parse(self.content[0].text).messages as Array<{ role: string; content: unknown }> : [];
+    // The Session starts with the injected project instructions, so the prompt is not the first message.
+    assert.ok(selfMessages.some((message) => message.role === "user" && message.content === "Current Session content"));
     assert.equal(handle.session.sessionManager.getLeafId(), selfLeaf);
     assert.deepEqual(agents.statuses(workspace), statuses);
     const socket = { readyState: 1, OPEN: 1, send: (_payload: string) => undefined };

@@ -144,6 +144,7 @@ export async function createResourceLoader(options: CreateResourceLoaderOptions)
     cwd: workspace.path,
     agentDir: piArkAgentDir,
     settingsManager,
+    noContextFiles: true,
     ...(existsSync(systemPromptPath) ? { systemPrompt: systemPromptPath } : { systemPromptOverride: () => undefined }),
     appendSystemPrompt: existsSync(appendSystemPromptPath) ? [appendSystemPromptPath] : [],
     appendSystemPromptOverride: (base) => [resourceGuide(workspace), ...base, ...(options.globalAppend ? [options.globalAppend] : [])],

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../apps/web/src/conversation.ts";
 import type { AgentMessage, ContentBlock, SubagentRun } from "../apps/web/src/types.ts";
-import { subagentCallTasks, subagentCounts, subagentFinished, subagentListItems, subagentResultTasks, subagentStateLabel } from "../apps/web/src/subagent-view.ts";
+import { subagentCallTasks, subagentCounts, subagentElapsedMs, subagentFinished, subagentListItems, subagentResultTasks, subagentStateLabel } from "../apps/web/src/subagent-view.ts";
 import { formatMessageTime } from "../apps/web/src/message-time.ts";
 
 const localMessageDate = new Date(2026, 0, 2, 3, 4, 5);
@@ -71,6 +71,17 @@ assert.equal(streaming[2].type === "message" && streaming[2].message.content?.[0
 const direct = buildConversationSegments([{ role: "user", content: "Hi", timestamp: 1 }, { role: "assistant", content: [{ type: "text", text: "Hello" }], timestamp: 2 }], false);
 assert.deepEqual(direct.map((segment) => segment.type), ["message", "message"]);
 assert.equal(direct[1].type === "message" && direct[1].aiStart, true);
+const instructionsMessage: AgentMessage = { role: "custom", customType: "pi-ark.project-instructions", instructions: true, content: [{ type: "text", text: "Project instructions" }], timestamp: 1 };
+const instructionsAtStart = buildConversationSegments([instructionsMessage, { role: "user", content: "Hi", timestamp: 2 }, { role: "assistant", content: [{ type: "text", text: "Hello" }], timestamp: 3 }], false);
+assert.deepEqual(instructionsAtStart.map((segment) => segment.type), ["message", "message", "message"]);
+assert.equal(instructionsAtStart[0].type === "message" && instructionsAtStart[0].message.instructions, true);
+assert.equal(instructionsAtStart[0].type === "message" && instructionsAtStart[0].aiStart, undefined);
+assert.equal(instructionsAtStart[1].type === "message" && instructionsAtStart[1].message.role, "user");
+assert.equal(instructionsAtStart[2].type === "message" && instructionsAtStart[2].aiStart, true);
+const instructionsOnly = buildConversationSegments([instructionsMessage], true);
+assert.deepEqual(instructionsOnly.map((segment) => segment.type), ["message"]);
+assert.equal(instructionsOnly[0].type === "message" && instructionsOnly[0].message.instructions, true);
+assert.equal(instructionsOnly[0].type === "message" && instructionsOnly[0].aiStart, undefined);
 const compactBoundary = buildConversationSegments([
   { role: "user", content: "Before compact", timestamp: 1 },
   { role: "assistant", content: [{ type: "text", text: "Before compact answer" }], timestamp: 2 },
@@ -204,4 +215,26 @@ assert.deepEqual(subagentResultTasks({ role: "toolResult", toolName: "subagent",
 assert.deepEqual(subagentResultTasks(undefined), []);
 assert.equal(subagentResultTasks({ details: { tasks: [] } }).length, 0);
 assert.deepEqual(["queued", "running", "completed", "failed", "cancelled", "interrupted"].map((state) => subagentStateLabel(state as SubagentRun["tasks"][number]["state"])), ["Queued", "Running", "Completed", "Failed", "Cancelled", "Interrupted"]);
+
+// Each delegated task card shows its start time and its running duration, frozen once the task ends.
+const timedRun = run("timed-delegation", time(1), [{ ...task("timed-running", "running", time(6)), startedAt: time(5) }, { ...task("timed-finished", "completed", time(9)), startedAt: time(5), finishedAt: time(8) }, task("timed-queued", "queued")]);
+const timedCall = { type: "toolCall" as const, id: "timed", name: "subagent", arguments: { tasks: [] } };
+const timedTasks = subagentCallTasks(timedCall, timedRun);
+assert.deepEqual(timedTasks.map((item) => [item.title, item.startedAt, item.finishedAt, item.updatedAt]), [
+  ["Agent timed-running", time(5), undefined, time(6)],
+  ["Agent timed-finished", time(5), time(8), time(9)],
+  ["Agent timed-queued", undefined, undefined, undefined],
+]);
+assert.equal(timedTasks[2].startedAt, undefined);
+assert.ok(subagentCallTasks(delegatedCall, undefined).every((item) => item.startedAt === undefined && item.finishedAt === undefined && item.updatedAt === undefined));
+const startMs = 1700000000000;
+const startIso = new Date(startMs).toISOString();
+const finishIso = new Date(startMs + 90000).toISOString();
+assert.equal(subagentElapsedMs({ startedAt: startIso, finishedAt: finishIso }, startMs + 600000), 90000);
+assert.equal(subagentElapsedMs({ startedAt: startIso }, startMs + 1500), 1500);
+assert.equal(subagentElapsedMs({ startedAt: startIso }, startMs + 2500), 2500);
+assert.equal(subagentElapsedMs(timedTasks[1], Date.parse(time(5)) + 60000), 180000);
+assert.equal(subagentElapsedMs(timedTasks[0], Date.parse(time(5)) + 30000), 30000);
+assert.equal(subagentElapsedMs({ finishedAt: finishIso }, startMs + 600000), undefined);
+assert.equal(subagentElapsedMs({}, startMs), undefined);
 console.log("conversation checks passed");

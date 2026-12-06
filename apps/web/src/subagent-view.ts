@@ -32,6 +32,9 @@ export interface SubagentCallTask {
   state?: SubagentRun["tasks"][number]["state"];
   sessionLink?: string;
   resultLeafEntryId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  updatedAt?: string;
 }
 
 /**
@@ -40,7 +43,7 @@ export interface SubagentCallTask {
  * delegation of several tasks never collapses into its first task.
  */
 export function subagentCallTasks(call: { arguments?: Record<string, unknown> } | undefined, run: SubagentRun | undefined): SubagentCallTask[] {
-  if (run?.tasks.length) return run.tasks.map((task) => ({ title: task.title, state: task.state, sessionLink: task.sessionLink, resultLeafEntryId: task.resultLeafEntryId }));
+  if (run?.tasks.length) return run.tasks.map((task) => ({ title: task.title, state: task.state, sessionLink: task.sessionLink, resultLeafEntryId: task.resultLeafEntryId, startedAt: task.startedAt, finishedAt: task.finishedAt, updatedAt: task.updatedAt }));
   const tasks = call?.arguments?.tasks;
   if (!Array.isArray(tasks)) return [];
   return tasks.flatMap((task) => task && typeof task === "object" && typeof (task as { title?: unknown }).title === "string" && (task as { title: string }).title ? [{ title: (task as { title: string }).title }] : []);
@@ -61,6 +64,19 @@ export function subagentResultTasks(result: { details?: unknown; content?: unkno
   } catch {
     return [];
   }
+}
+
+/**
+ * How long one delegated task has been running. A finished task reports the time from its start to
+ * its end; a running task reports the time from its start to `now`; a task that never started
+ * reports nothing.
+ */
+export function subagentElapsedMs(task: { startedAt?: string; finishedAt?: string }, now: number): number | undefined {
+  if (!task.startedAt) return undefined;
+  const startedAt = Date.parse(task.startedAt);
+  if (!Number.isFinite(startedAt)) return undefined;
+  const finishedAt = task.finishedAt ? Date.parse(task.finishedAt) : Number.NaN;
+  return Number.isFinite(finishedAt) ? finishedAt - startedAt : now - startedAt;
 }
 
 /** Card label for one delegated task state, for example `running` becomes `Running`. */

@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { AgentService } from "./agents.js";
 import { AuthFlowService } from "./auth-flows.js";
 import { AuthService } from "./auth.js";
-import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveCacheRetentionPreference, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
+import { arkHome, ensurePiArkAgentState, ensureWorkspaceState, loadConfig, loadGlobalPreferences, loadMemoryDefaults, piArkAgentDir, saveApprovalSettings, saveCacheRetentionPreference, saveWorkspaceDefinitions, saveGlobalPreferences, saveGlobalProjectInstructions, saveGlobalSystemPrompt, saveMemoryDefaults, saveTerminalSettings, type TerminalSettings, type GlobalPreferences, type WorkspaceDefinition } from "./config.js";
 import { createSessionGroup, deleteSessionGroup, listSessionGroups, moveSessionGroup, renameSessionGroup } from "./session-metadata.js";
 import { DEFAULT_AUTO_NAME_PROMPT } from "./session-automation-settings.js";
 import { getApprovalSettingsView, saveWorkspaceApprovalSettings } from "./approval-settings.js";
@@ -27,6 +27,7 @@ import { FileSearchIndex } from "./file-search.js";
 import { readWorkspaceNotebook, saveWorkspaceNotebook } from "./workspace-notebook.js";
 import { WorkspaceMemory } from "./workspace-memory.js";
 import { registerMemoryRoutes } from "./memory-routes.js";
+import { loadProjectInstructionsSettings, projectInstructionsContent } from "./project-instructions.js";
 
 const previousAgentDir = process.env.PI_ARK_MIGRATE_AGENT_DIR || process.env.PI_CODING_AGENT_DIR;
 await ensurePiArkAgentState(previousAgentDir);
@@ -199,6 +200,13 @@ app.put<{ Body: GlobalSettingsInput }>("/api/settings/global", async (request) =
 app.put<{ Body: GlobalAgentDefaultsInput }>("/api/settings/agent-defaults", async (request) => settings.saveAgentDefaults(request.body));
 app.get("/api/settings/system-prompt", async () => agents.getGlobalSystemPrompt(workspaces.list()[0] || { id: "global-preview", name: "Global preview", path: process.cwd() }));
 app.put<{ Body: GlobalPreferences["agent"]["systemPrompt"] }>("/api/settings/system-prompt", async (request) => saveGlobalSystemPrompt(request.body));
+function projectInstructionsResponse(settings: GlobalPreferences["agent"]["projectInstructions"]) {
+  const workspace = workspaces.list()[0] || { id: "global-preview", name: "Global preview", path: process.cwd() };
+  const { content, files } = projectInstructionsContent(workspace, settings);
+  return { settings, files, preview: settings.enabled ? content : "" };
+}
+app.get("/api/settings/project-instructions", async () => projectInstructionsResponse(await loadProjectInstructionsSettings()));
+app.put<{ Body: GlobalPreferences["agent"]["projectInstructions"] }>("/api/settings/project-instructions", async (request) => projectInstructionsResponse((await saveGlobalProjectInstructions(request.body)).agent.projectInstructions));
 function terminalSettingsResponse(terminal: TerminalSettings) {
   return { settings: terminal, profiles: discoverTerminalProfiles({ env: { ...process.env, ...terminal.env } }), platform: process.platform };
 }

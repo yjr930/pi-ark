@@ -28,6 +28,8 @@ const originalInstructions = "Use the original reload fixture instructions.";
 const updatedInstructions = "Use the updated reload fixture instructions.";
 const originalContext = "Original reload fixture workspace context.";
 const updatedContext = "Updated reload fixture workspace context.";
+const isProjectInstructions = (text: string): boolean => text.startsWith("No project instruction files were found for this session") || text.includes("Project instruction files are attached to this session below.");
+const projectInstructionsTexts = (texts: string[]): string[] => texts.filter(isProjectInstructions);
 
 const defaultModel: Model<"openai-completions"> = {
   provider: "openai", id: "reload-fixture-default", name: "Reload fixture default", api: "openai-completions",
@@ -170,9 +172,12 @@ try {
   const entries = structuredClone(manager.getEntries());
   const before = baseline.requests[0];
   assert.equal(before.model, selectedModel.id);
-  assert.deepEqual(before.users, [retainedTurn]);
+  assert.deepEqual(before.users.filter((text) => !isProjectInstructions(text)), [retainedTurn]);
+  const beforeInstructions = projectInstructionsTexts(before.users);
+  assert.equal(beforeInstructions.length, 1);
+  assert.ok(beforeInstructions[0].includes(originalContext));
   assert.ok(before.systemPrompt.includes(originalInstructions));
-  assert.ok(before.systemPrompt.includes(originalContext));
+  assert.ok(!before.systemPrompt.includes(originalContext));
   assert.equal(before.tools.get(variantTool), "Original fixture tool");
   assert.ok(before.tools.has(removedTool));
   assert.ok(!before.tools.has(addedTool));
@@ -203,9 +208,18 @@ try {
   assert.equal(reloaded.sessionId, id);
   assert.equal(reloaded.sessionManager, manager);
   assert.equal(reloaded.sessionFile, sessionFile);
-  assert.equal(manager.getLeafId(), leaf);
-  assert.deepEqual(manager.getEntries(), entries);
-  assert.equal(await readFile(sessionFile, "utf8"), history);
+  const reloadedEntries = manager.getEntries();
+  assert.equal(reloadedEntries.length, entries.length + 1);
+  assert.deepEqual(reloadedEntries.slice(0, entries.length), entries);
+  const reloadEntry = reloadedEntries.at(-1);
+  assert.equal(reloadEntry?.type, "custom_message");
+  if (reloadEntry?.type !== "custom_message") assert.fail("Reload must append a project instructions entry");
+  assert.equal(reloadEntry.customType, "pi-ark.project-instructions");
+  assert.equal(reloadEntry.display, false);
+  assert.equal((reloadEntry.details as { reason?: string }).reason, "reload");
+  assert.ok(reloadEntry.content.includes(updatedContext));
+  assert.equal(manager.getLeafId(), reloadEntry.id);
+  assert.ok((await readFile(sessionFile, "utf8")).startsWith(history));
   assert.deepEqual(reloaded.model, selectedModel);
   assert.equal(reloaded.thinkingLevel, "high");
 
@@ -220,9 +234,13 @@ try {
   assert.equal(after.requests.length, 2);
   const next = after.requests[0];
   assert.equal(next.model, selectedModel.id);
-  assert.deepEqual(next.users, [retainedTurn, invokeTurn]);
+  assert.deepEqual(next.users.filter((text) => !isProjectInstructions(text)), [retainedTurn, invokeTurn]);
+  const nextInstructions = projectInstructionsTexts(next.users);
+  assert.equal(nextInstructions.length, 2);
+  assert.ok(nextInstructions[0].includes(originalContext));
+  assert.ok(nextInstructions[1].includes(updatedContext));
   assert.ok(next.systemPrompt.includes(updatedInstructions));
-  assert.ok(next.systemPrompt.includes(updatedContext));
+  assert.ok(!next.systemPrompt.includes(updatedContext));
   assert.ok(!next.systemPrompt.includes(originalInstructions));
   assert.ok(!next.systemPrompt.includes(originalContext));
   assert.match(next.tools.get(addedTool) ?? "", /^Added fixture tool\b/);
@@ -239,9 +257,12 @@ try {
   const otherRequest = other.requests[0];
   assert.deepEqual(otherRequest.tools, before.tools);
   assert.ok(otherRequest.systemPrompt.includes(originalInstructions));
-  assert.ok(otherRequest.systemPrompt.includes(originalContext));
+  assert.ok(!otherRequest.systemPrompt.includes(originalContext));
   assert.ok(!otherRequest.systemPrompt.includes(updatedInstructions));
   assert.ok(!otherRequest.systemPrompt.includes(updatedContext));
+  const otherInstructions = projectInstructionsTexts(otherRequest.users);
+  assert.equal(otherInstructions.length, 1);
+  assert.ok(otherInstructions[0].includes(originalContext));
 
   await writeFile(brokenPath, 'export default function () { throw new Error("Broken reload fixture"); }\n');
   await assert.rejects(reload, { statusCode: 422, message: /Broken reload fixture/ });

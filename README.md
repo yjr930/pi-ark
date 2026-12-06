@@ -10,7 +10,7 @@ Pi-Ark 是一个以 Workspace 为边界管理 pi coding agent 的 Web UI。它�
 - 会话 WebSocket 断开后自动重连，等待时间从 500 ms 逐步增加到 10 秒，保留输入草稿与阅读位置；Server 每 15 秒发送一次心跳，网络恢复后页面回到最新会话内容。
 - 管理多个服务器 Workspace，并将 Session、metadata 和附件保存在 Workspace 的 `.pi-ark` 目录中。
 - Agent 自带 `read_pi_ark_link`，可以读取内部链接所指向的会话和消息，并按需取得前后文。
-- Agent 可以通过 `subagent` 并行委派任务，并继续向已有子 Session 发送后续任务；Web 在状态栏提供 subagent 的数量与列表，以及父子会话导航。
+- Agent 可以通过 `subagent` 并行委派任务，并继续向已有子 Session 发送后续任务；委派期间接收 steering 消息时工具先返回运行中的任务状态，父 Agent 可以用 `subagent_message` 向运行中的子 Session 追加指令或中止当前一轮重发，结果随后作为一条 `[Delegation result]` 消息回到父会话；Web 在状态栏提供 subagent 的数量与列表，以及父子会话导航。
 - 内置 `exa` MCP server 提供网页检索与页面抓取，默认启用且不需要密钥，自带请求排队与 429 退避重试，配置 Exa API key 后按账号档位放开速率；`playwright` 提供浏览器自动化，由用户按需启用。
 - 提供 Files 文本、Markdown 与图片预览、可配置的预览上限，以及所有文件的原始下载；会话中的文件链接与自动识别的路径可直接打开 Files。
 - 通过 xterm.js 和 node-pty 提供以 Workspace 为 cwd 的多 Tab Terminal，支持跨平台 shell 配置与中文字体，切换页面时保留终端界面，浏览器刷新后重连 Server 当前运行期间保留的进程和输出。

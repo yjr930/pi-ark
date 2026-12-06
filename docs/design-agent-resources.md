@@ -133,7 +133,7 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 
 | 模块 | 职责 |
 |---|---|
-| `resource-loader.ts` | 定义 skill 来源表（Pi-Ark 目录、`.pi`、`.agents`、`~/.agents`），创建带 `additionalSkillPaths` 与 `skillsOverride` 的 `DefaultResourceLoader`，挂载 MCP、codemode 与 Provider 插件 extension，并把资源位置与安装规则写入 system prompt |
+| `resource-loader.ts` | 定义 skill 来源表（Pi-Ark 目录、`.pi`、`.agents`、`~/.agents`），创建带 `additionalSkillPaths` 与 `skillsOverride` 的 `DefaultResourceLoader`，挂载 MCP、codemode 与 Provider 插件 extension，以 `noContextFiles: true` 关闭 system prompt 的项目上下文，并把资源位置与安装规则写入 system prompt |
 | `skills.ts` | `SkillService` 扫描全部 skill 来源、处理同名冲突、应用停用清单、保存选择并重新加载空闲 Session |
 | `mcp.ts` | `McpService` 初始化 `mcp.json`、读取 `pi mcp list --json`（含工作区 `.pi/mcp.json`）、保存启用状态、检查并安装浏览器运行时 |
 | `extensions.ts` | `ExtensionService` 扫描用户扩展、读取加载结果与诊断、收集扩展工具名并重载空闲 Session |
@@ -151,6 +151,7 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 - `skillsOverride` 把 `skill.filePath` 对照来源表，再根据对应作用域的停用清单过滤。
 - `reload()` 传入 `resolveProjectTrust: async () => true`，工作区按已注册即已信任处理；`ensureWorkspaceTrust()` 同时写入 `PI_ARK_AGENT_DIR/trust.json`，供 `pi mcp` 命令读取项目配置。
 - system prompt 开头的 `Pi-Ark resource locations` 段写明安装位置，`appendSystemPromptOverride` 把它放在用户 append 之前。
+- `DefaultResourceLoader` 以 `noContextFiles: true` 创建，AGENTS.override.md、AGENTS.md 与 CLAUDE.md 不再进入 system prompt；这些文件由 `project-instructions.ts` 渲染为 `pi-ark.project-instructions` 会话消息，在新建 Session、资源重载与压缩后注入，见[项目指令文件的注入设计](design-project-instructions.md)。
 - MCP 通过 `createMcpExtension` 挂载，`codemode` 通过 `createCodemodeExtension` 挂载。
 - 用户扩展由 `DefaultResourceLoader` 从 `PI_ARK_AGENT_DIR/extensions` 自动发现，与 MCP、codemode 的 inline 扩展共用同一个 loader。
 - `extensionToolNames()` 只收集 `exposure` 为 `direct` 或 `model-only`、且 `defaultActive` 不为 `false` 的用户扩展工具，并加入 Session 的工具允许名单与初始活动工具。

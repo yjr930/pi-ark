@@ -525,11 +525,17 @@ Agent 委派后，父 Session 的状态左侧显示 subagent 的分支 logo 与 
 - 子 Session 顶部的 Parent Agent 栏显示父会话的标题、状态与 subagent 数量，点击标题返回父会话；点击 Open parent request 返回本轮委派时的父消息。
 - 在运行中的子 Session 页面点击 Stop，停止对应任务；在父 Session 中点击 Stop，停止该 Session 当前等待的子任务。
 - 需要继续原来的任务时，在父 Session 中要求 Agent 向已有的 subagent 发送后续任务；该 agent 会回到上方的活动列表，并保留原来的会话上下文。
+- 委派进行中需要追加要求时，在 composer 提交消息，再在 Queue 中把这一条切换为 Steering；`subagent` 调用随即返回，卡片继续显示任务在运行，追加的要求在当前回合结束后生效。
+- 子任务全部结束后，父会话收到一条以 `[Delegation result]` 开头的消息，其中包含每个任务的结果摘录与结果链接；这条消息显示在原来的 run 内，之后的回复也属于这个 run。
+- 需要向运行中的子 Session 追加指令时，要求父 Agent 用 `subagent_message` 发送；工具结果按目标返回 `queued`、`interrupted` 或 `rejected`，被拒绝时 `reason` 说明原因。
+- 子 Session 需要改方向时，要求父 Agent 用 `interrupt` 模式发送；子 Session 当前一轮结束，同一个子 Session 与同一条任务记录用新指令重新开始。
+- 在子 Session 页面可以看到父 Agent 追加的消息，它带 `Steering` 标签，并位于子会话当前 run 的折叠区域内。
+- 存在尚未送达的委派结果时，Stop 会停止仍在运行的子任务并取消尚未送达的结果；Rollback、Restore 与 `/reload` 提示等待；删除父 Session 会取消尚未送达的结果，删除子 Session 会把对应的任务记录标记为已删除。
 - 子会话无法直接向你提问。子 Agent 需要你做出决定时，会在结果中列出待决问题，父 Agent 在自己的会话中向你提问，再把答案转回子会话。
 
 子 Session 始终隐藏输入框，任务输入由 Parent Agent 委派。子会话中的角色名称显示为 `Parent Agent` 与 `SubAgent`，其中包括消息 header、顶部的 sticky header 与消息信息栏；配色与头像沿用原有样式。普通会话继续显示 `User` 与 `AI`。侧栏的 Session 列表展示普通 Session，subagent 通过状态栏的列表进入。
 
-父 Session 自带 `subagent`，子 Session 的后续委派由父 Session 组织。任务使用独立的会话上下文，并共享 Workspace 文件。并行修改任务应明确各任务负责的文件，父 Session 负责组织共同文件的修改与后续交付。`subagent` 的每个任务需要一个档位，Agent 按 Session 所用预设的档位描述选择；档位写错时工具返回该预设的可用档位。再次委派时，Agent 在 `subagent` 的任务参数中提供已有的 `sessionId` 与本轮档位，子 Session 按该档位切换模型与 thinking level。工具结果保留每轮任务的结果摘录、用量与结果消息链接，父 Session 的 Session information 保留自身的用量。
+父 Session 自带 `subagent` 与 `subagent_message`，子 Session 的后续委派与追加消息由父 Session 组织。任务使用独立的会话上下文，并共享 Workspace 文件。并行修改任务应明确各任务负责的文件，父 Session 负责组织共同文件的修改与后续交付。`subagent` 的每个任务需要一个档位，Agent 按 Session 所用预设的档位描述选择；档位写错时工具返回该预设的可用档位。再次委派时，Agent 在 `subagent` 的任务参数中提供已有的 `sessionId` 与本轮档位，子 Session 按该档位切换模型与 thinking level。工具结果保留每轮任务的结果摘录、用量与结果消息链接，父 Session 的 Session information 保留自身的用量。
 
 任务结果与来源链接会保留当时的分支参数 `leafEntryId`。打开后，页面显示 Historical conversation branch，点击 Open current conversation 可以切换到当前对话。父 Session 或子 Session 后续发生 Rollback 时，这些历史链接继续指向原来的消息。
 
@@ -590,7 +596,7 @@ Settings 的 Server 设置保存在实例中，Memory 可以按 Workspace 覆盖
 10. Maintenance
 11. Account
 
-普通选择、开关和完成输入的数值会立即保存。需要确认的内容（API key、Global system prompt append 与 Terminal 的复杂 shell 字段）使用对应区域内的 Save 与 Cancel。
+普通选择、开关和完成输入的数值会立即保存。需要确认的内容（API key、Global system prompt append、Project instructions 与 Terminal 的复杂 shell 字段）使用对应区域内的 Save 与 Cancel。
 
 首次进入 Settings 后，浏览器保留已经加载的设置、所选类别、各类别的滚动位置，以及尚未保存的草稿（提示词与 Terminal shell 设置）。切换页面后返回可以继续操作。Refresh settings 会主动重新读取设置。Effective prompt preview 在展开时读取；Skills 与 MCP 数据在首次进入对应类别时读取；Terminal shell 配置与 Maintenance 的版本信息在首次进入对应类别时读取。离开 Settings 后，页面会清空尚未提交的 API key。
 
@@ -661,6 +667,18 @@ PI_ARK_AGENT_DIR/APPEND_SYSTEM.md
 ```
 
 在服务器编辑文件后点击 Refresh 更新预览。Preview 还包含 pi 内置说明、tools、context files、skills 和当前 Workspace path，其中的文件与搜索工具与 Session 一致（`read`、`bash`、`edit`、`write`、`ls`、`grep` 和 `find`）。
+
+### Agent behavior → Project instructions
+
+Pi-Ark 把项目指令文件作为一条消息交给 Agent。这个区块可以先确认检测到的文件与将要发送的文本，再保存。
+
+1. Detected files 列出检测到的 `AGENTS.override.md`、`AGENTS.md` 与 `CLAUDE.md` 系列文件，每行显示路径、字符数与 `empty` 标记。文件内容只有空白时显示字符数 0 和 `empty`。没有检测到文件时，列表位置显示说明文字。
+2. 勾选或取消 Read project instruction files。取消后 Pi-Ark 不读取这些文件，新建 Session 不注入项目指令，附加文本也不发送。
+3. 在 Additional instructions after the generated text 中输入自己的说明。这段文字追加在生成的文件清单与优先级说明之后。
+4. 展开 Preview injected instructions 查看将要注入的完整文本。
+5. 点击 Save project instructions。Cancel 恢复已保存的内容。
+
+注入的指令在会话中显示为 `Project instructions added to this session` 折叠行，展开可以查看发送的文本；这条消息不提供编辑、Rollback 与 fork 入口。保存后的设置对下一个新建 Session 与下一次压缩生效；已打开的 Session 需要执行 [`/reload`](#发送-message) 才会使用新的文本，重载后会话末尾追加一条新的项目指令消息。
 
 ### Agent behavior → Session automation
 

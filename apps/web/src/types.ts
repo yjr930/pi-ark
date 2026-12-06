@@ -178,6 +178,8 @@ export interface AgentMessage {
   fromId?: string | null;
   customType?: string;
   display?: boolean;
+  /** Synthetic project instruction message from the Server; the conversation shows it as a read-only card. */
+  instructions?: boolean;
   steering?: boolean;
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost?: { total: number } };
 }
@@ -588,6 +590,26 @@ export interface SessionAutomationSettings {
 export interface SessionAutomationResponse {
   settings: SessionAutomationSettings;
   defaultPrompt: string;
+}
+
+export interface ProjectInstructionsSettings {
+  /** Read project instruction files into new Sessions. */
+  enabled: boolean;
+  /** User text placed after the generated instruction text. */
+  append: string;
+}
+
+export interface ProjectInstructionFile {
+  path: string;
+  characters: number;
+  empty: boolean;
+}
+
+export interface ProjectInstructionsResponse {
+  settings: ProjectInstructionsSettings;
+  files: ProjectInstructionFile[];
+  /** Exact text injected into new Sessions. */
+  preview: string;
 }
 
 export interface ApprovalSettingsView {
