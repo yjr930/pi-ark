@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import Fastify from "fastify";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getCurrentSystemPrompt, getCurrentTools, type AssistantMessage, type Model, type ToolCall } from "@earendil-works/pi-ai";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temp = resolve(".tmp");
 await mkdir(temp, { recursive: true });
@@ -187,5 +188,5 @@ try {
 } finally {
   await agents.dispose();
   await app.close();
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

@@ -6,6 +6,7 @@ import type { AssistantMessage, Model, ToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AgentService as SessionService } from "../apps/server/src/agents.ts";
 import type { SettingsService } from "../apps/server/src/settings.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const temporaryRoot = fileURLToPath(new URL("../.tmp/", import.meta.url));
 await mkdir(temporaryRoot, { recursive: true });
@@ -329,7 +330,7 @@ try {
   assert.ok(systemMode.requests[0].systemPrompt.includes(updatedContext), "The system mode must put the workspace AGENTS.md into the system prompt");
 } finally {
   try { await agents?.dispose(); }
-  finally { await rm(directory, { recursive: true, force: true }); }
+  finally { await cleanupTmpDirectory(directory); }
 }
 
 console.log("Session resource reload checks passed (SDK runtime, request context, branch state, conflicts, and local stdio MCP).");

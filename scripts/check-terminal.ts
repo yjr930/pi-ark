@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { WebSocket } from "ws";
 import { defaultTerminalSettings, discoverTerminalProfiles, resolveTerminalShell, terminalEnvironment, type TerminalSettings } from "../apps/server/src/terminal-shells.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const scriptPath = fileURLToPath(import.meta.url);
 if (scriptPath.endsWith(".ts")) {
@@ -18,12 +19,14 @@ if (scriptPath.endsWith(".ts")) {
   const compiled = await mkdtemp(join(temporary, "terminal-compiled-"));
   try {
     const ts = await import("typescript");
-    for (const source of ["scripts/check-terminal.ts", "apps/server/src/terminal.ts", "apps/server/src/terminal-shells.ts", "apps/server/src/config.ts", "apps/server/src/cache-retention.ts", "apps/server/src/memory-settings.ts", "apps/server/src/model-presets.ts", "apps/server/src/session-automation-settings.ts", "apps/server/src/project-instructions-settings.ts", "apps/server/src/tool-approvals.ts", "apps/server/src/workspaces.ts"]) {
+    for (const source of ["scripts/check-terminal.ts", "scripts/tmp-cleanup.ts", "apps/server/src/terminal.ts", "apps/server/src/terminal-shells.ts", "apps/server/src/config.ts", "apps/server/src/cache-retention.ts", "apps/server/src/memory-settings.ts", "apps/server/src/model-presets.ts", "apps/server/src/session-automation-settings.ts", "apps/server/src/project-instructions-settings.ts", "apps/server/src/tool-approvals.ts", "apps/server/src/workspaces.ts"]) {
       const destination = join(compiled, source.replace(/\.ts$/, ".js"));
       const result = ts.transpileModule(await readFile(join(root, source), "utf8"), { fileName: source, compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ES2022, rewriteRelativeImportExtensions: true } });
       await mkdir(dirname(destination), { recursive: true });
       await writeFile(destination, result.outputText);
     }
+    // The shared temporary-directory cleanup stays a plain module, so the compiled tree copies it verbatim.
+    await writeFile(join(compiled, "scripts/tmp-cleanup.mjs"), await readFile(join(root, "scripts/tmp-cleanup.mjs"), "utf8"));
     const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
     delete env.NODE_OPTIONS;
     const child = spawn(process.execPath, [join(compiled, "scripts/check-terminal.js")], { cwd: root, env, stdio: "inherit", detached: process.platform !== "win32" });
@@ -53,7 +56,7 @@ if (scriptPath.endsWith(".ts")) {
       clearTimeout(timer);
     }
   } finally {
-    await rm(compiled, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await cleanupTmpDirectory(compiled);
   }
   process.exit(process.exitCode ?? 1);
 }
@@ -316,7 +319,7 @@ try {
   for (const pid of pids) if (alive(pid)) {
     try { process.kill(pid); } catch (error) { console.error(`Fixture cleanup for process ${pid}:`, error); }
   }
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await cleanupTmpDirectory(directory);
 }
 // Fixture PTY exits are checked above; end the isolated check after cleanup.
 process.exit(0);

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createPrivateKey, scrypt as scryptCallback, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer, get } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const exec = promisify(execFile);
 const scrypt = promisify(scryptCallback);
@@ -92,5 +93,5 @@ try {
   await verifySetup(join(userHome, ".pi-ark"), { username: "environment-user", listen: { host: "127.0.0.1", port: 31415 }, workspace: { id, name: id, path: workspacePath } });
   console.log("setup checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-session-actions-"));
 const workspace = { id: "session-actions", name: "Session actions", path: directory };
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -235,5 +236,5 @@ try {
   await agents.dispose();
   console.log("session action checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

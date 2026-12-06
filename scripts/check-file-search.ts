@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileSearchIndex } from "../apps/server/src/file-search.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-file-search-"));
 
@@ -47,5 +48,5 @@ try {
 
   console.log("file search checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

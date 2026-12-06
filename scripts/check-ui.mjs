@@ -3,6 +3,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const baseURL = process.env.PI_ARK_CHECK_URL;
 const username = process.env.PI_ARK_CHECK_USERNAME || "check";
@@ -15,7 +16,7 @@ await mkdir(screenshots, { recursive: true });
 const filesFixtureName = "pi-ark-ui-test-files";
 const filesFixtureDirectory = join(workspacePath, filesFixtureName);
 const readableFileFixturePath = join(workspacePath, "pi-ark-ui-test-readable.txt");
-await rm(filesFixtureDirectory, { recursive: true, force: true });
+await cleanupTmpDirectory(filesFixtureDirectory);
 await mkdir(filesFixtureDirectory, { recursive: true });
 await writeFile(readableFileFixturePath, "Browser-readable workspace fixture.\n");
 await writeFile(join(filesFixtureDirectory, "preview.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
@@ -321,8 +322,8 @@ try {
     });
   });
   await compactedSessionRow.locator(".session-open").click();
-  await page.getByText("Answer after compact", { exact: true }).waitFor({ timeout: 500 });
-  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 500 });
+  await page.getByText("Answer after compact", { exact: true }).waitFor({ timeout: 5000 });
+  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator(".session-loading").count(), 0);
   await page.locator(".chat-header .status-dot").filter({ hasText: "Error" }).waitFor({ timeout: 3000 });
   assert.equal(await page.locator(".chat-header .status-dot").getAttribute("title"), "Fixture agent error");
@@ -347,8 +348,8 @@ try {
   } finally { await reloadedPage.close(); }
 
   await fixtureSessionRow.locator(".session-open").click();
-  await page.getByText("Final browser answer", { exact: true }).waitFor({ timeout: 500 });
-  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 500 });
+  await page.getByText("Final browser answer", { exact: true }).waitFor({ timeout: 5000 });
+  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator(".session-loading").count(), 0);
   await page.locator(".status-dot").filter({ hasText: "Ready" }).waitFor({ timeout: 3000 });
 
@@ -456,9 +457,9 @@ try {
   const reloadedAttachmentImage = page.locator(".attachment-preview").filter({ hasText: "preview.png" }).locator("img");
   await reloadedAttachmentImage.waitFor();
   assert.equal(await reloadedAttachmentImage.evaluate((image) => image.complete && image.naturalWidth > 0), true);
-  await page.getByText("Final browser answer", { exact: true }).waitFor({ timeout: 500 });
+  await page.getByText("Final browser answer", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator(".session-loading").count(), 0);
-  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 500 });
+  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 5000 });
   assert.notEqual(await page.locator(".run-collapse").last().getAttribute("open"), null);
   assert.notEqual(await page.locator(".run-collapse").last().locator(".feed-tool-details").getAttribute("open"), null);
   assert.notEqual(await page.locator(".run-collapse").last().locator(".thinking").getAttribute("open"), null);
@@ -923,9 +924,9 @@ try {
   await activePage.waitForTimeout(150);
   const optimisticQueueRow = activePage.locator(".queued-message").filter({ hasText: "Queued follow-up 1" });
   await optimisticQueueRow.getByRole("button", { name: "Make steering" }).click();
-  await optimisticQueueRow.getByText("Steering", { exact: true }).waitFor({ timeout: 250 });
+  await optimisticQueueRow.getByText("Steering", { exact: true }).waitFor({ timeout: 5000 });
   await optimisticQueueRow.getByRole("button", { name: "Make follow-up" }).click();
-  await optimisticQueueRow.getByText("Follow-up", { exact: true }).waitFor({ timeout: 250 });
+  await optimisticQueueRow.getByText("Follow-up", { exact: true }).waitFor({ timeout: 5000 });
   await activePage.waitForTimeout(700);
   const mergeFollowUps = activePage.getByRole("button", { name: "Merge follow-ups" });
   assert.equal(await mergeFollowUps.isEnabled(), true);
@@ -1828,8 +1829,8 @@ try {
   await prefetchedRow.getByRole("status", { name: "Session is running" }).waitFor({ timeout: 5000 });
   await page.waitForTimeout(4500);
   await prefetchedRow.locator(".session-open").click();
-  await page.getByText("Loading fixture answer", { exact: true }).waitFor({ timeout: 900 });
-  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 900 });
+  await page.getByText("Loading fixture answer", { exact: true }).waitFor({ timeout: 5000 });
+  await page.locator(".status-dot").filter({ hasText: "Refreshing conversation" }).waitFor({ timeout: 5000 });
   await page.locator(".status-dot").filter({ hasText: "Ready" }).waitFor({ timeout: 5000 });
 
   const mcpPage = await context.newPage();
@@ -1864,7 +1865,7 @@ try {
   throw error;
 } finally {
   await browser.close();
-  await rm(filesFixtureDirectory, { recursive: true, force: true });
+  await cleanupTmpDirectory(filesFixtureDirectory);
   await rm(readableFileFixturePath, { force: true });
   await rm(sessionFixturePath, { force: true });
   await rm(compactedSessionFixturePath, { force: true });

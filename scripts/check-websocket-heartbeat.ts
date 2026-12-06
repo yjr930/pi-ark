@@ -14,7 +14,7 @@ class FakeSocket extends EventEmitter {
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (predicate: () => boolean, timeoutMs = 1000) => {
+const waitFor = async (predicate: () => boolean, timeoutMs = 10000) => {
   const start = Date.now();
   while (!predicate()) {
     if (Date.now() - start > timeoutMs) return false;

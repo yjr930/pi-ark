@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { createSessionGroup, getSessionMetadata, listSessionGroups, moveSessionGroup, setSessionMetadata } from "../apps/server/src/session-metadata.ts";
 import { DEFAULT_AUTO_NAME_PROMPT, defaultSessionAutomationSettings, normalizeSessionAutomationSettings, validateSessionAutomationSettings } from "../apps/server/src/session-automation-settings.ts";
 import { chooseAutomationModel, groupingInstruction, matchSessionGroup, parseSessionTitle, shouldAutoGroup, shouldAutoName, SessionAutomationService, withTurn, trimmedTurns, type AutomationTarget } from "../apps/server/src/session-automation.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-session-automation-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -229,5 +230,5 @@ try {
   assert.deepEqual((await moveSessionGroup(workspace, lastGroupId, "down")).map((group) => group.name), ["Pi-Ark", "Work", "Reading"]);
   await assert.rejects(() => moveSessionGroup(workspace, "missing", "up"), /Unknown session group/);
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

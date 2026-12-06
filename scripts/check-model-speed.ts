@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
@@ -7,6 +7,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { MODEL_SPEED_WINDOW, ModelSpeedTracker } from "../apps/server/src/model-speed.ts";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
 import type { AgentSnapshot } from "../apps/web/src/types.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 function assistant(timestamp: number, output = 0, content: AssistantMessage["content"] = [], durationMs?: number): AssistantMessage {
   return {
@@ -136,7 +137,10 @@ try {
   await agents.connect(workspace, created.id, socket as never, { stream: "2" });
   await agents.prompt(workspace, created.id, "Stream the fixture response.");
   await waitFor(() => messages.some((item) => item.type === "agent-event" && item.event?.type === "agent_settled"), "the fixture run settled");
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitFor(() => {
+    const finished = messages.filter((item) => item.type === "snapshot").at(-1)?.session?.modelSpeed;
+    return finished ? finished.live === false && finished.requests === 1 : false;
+  }, "the finished model speed snapshot arrives");
 
   const live = messages.find((item) => item.type === "model-speed");
   assert.ok(live, "a live model speed update reaches the client while the response streams");
@@ -158,5 +162,5 @@ try {
   console.log("model speed checks passed");
 } finally {
   await agents.dispose().catch(() => undefined);
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -12,6 +12,7 @@ import { createReadPiArkLinkTool, READ_PI_ARK_LINK } from "../apps/server/src/ag
 import { WEBFETCH } from "../apps/server/src/agent-tools/webfetch.ts";
 import { SUBAGENT_MESSAGE } from "../apps/server/src/agent-tools/subagent-message.ts";
 import { WorkspaceService } from "../apps/server/src/workspaces.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-link-reader-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -238,4 +239,4 @@ try {
     assert.equal(legacyTarget.target!.messageId, referenceProjection[2293].messageId);
   }
   console.log("Pi-Ark link reader checks passed");
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally { await cleanupTmpDirectory(directory); }

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readWorkspaceNotebook, saveWorkspaceNotebook } from "../apps/server/src/workspace-notebook.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-notebook-check-"));
 const workspace = { id: "notebook-check", name: "Notebook check", path: directory };
@@ -16,5 +17,5 @@ try {
   await assert.rejects(() => saveWorkspaceNotebook(workspace, { content: "invalid" }), /must be text/);
   console.log("notebook checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

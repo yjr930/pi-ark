@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const exec = promisify(execFile);
 if (process.argv.length !== 3) throw new Error("Usage: node scripts/check-release.mjs <artifact-dir>");
@@ -269,7 +270,7 @@ try {
   } else cleanupComplete = true;
   await collectLogs(dataDir);
   await collectLogs(join(prefix, "logs"));
-  if (complete) await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  if (complete) await cleanupTmpDirectory(temporary);
   else {
     await writeFile(join(diagnostics, "failure.log"), `${failure?.stack || failure}\n${failure?.cause?.stack || ""}\n`);
     if (cleanupComplete) {

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { atomicJson, compareVersions, installationDefaults, migratedPath, optionalJson, readJson, readReleaseState, releaseAssetName, restoreFailedRelease, shellQuote, stageRelease, switchRelease, systemdQuote, systemdServiceUnit, systemdWorkingDirectory, validateVersion, verifySystemdUnit, writeReleaseState } from "./platform.mjs";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const temporary = await mkdtemp(join(tmpdir(), "pi-ark-platform-"));
 try {
@@ -204,4 +205,4 @@ syncBuiltinESMExports();
   const help = execFileSync(process.execPath, [fileURLToPath(installer), "--help"], { encoding: "utf8" });
   assert.match(help, /Usage: node scripts\/install-release\.mjs/);
   console.log("Platform helper checks passed");
-} finally { await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+} finally { await cleanupTmpDirectory(temporary); }

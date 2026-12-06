@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Model } 
 import type { SubagentConfiguration } from "../apps/server/src/subagents.ts";
 import type { SubagentRun } from "../apps/server/src/subagent-types.ts";
 import type { ModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-subagents-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -534,8 +535,8 @@ try {
   await waitFor(() => runFor(parent.id, "tool-detached-stop").tasks[0].state === "cancelled", "the stopped child is cancelled");
   assert.equal(agents.subagents.hasDetached(workspace, parent.id), false);
   await waitFor(() => session(stoppedRun.tasks[0].sessionId).isIdle, "the stopped child Session is idle");
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await new Promise((resolve) => setTimeout(resolve, 2000));
   assert.equal(delegationResults().length, 2, "no delegation result after the parent stopped");
   assert.equal(delegationResults().some((message) => messageText(message).includes(stoppedRun.tasks[0].sessionId)), false);
   console.log("subagent checks passed");
-} finally { releaseAll(); await agents.dispose(); await rm(directory, { recursive: true, force: true }); }
+} finally { releaseAll(); await agents.dispose(); await cleanupTmpDirectory(directory); }

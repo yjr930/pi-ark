@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findVerifiedCandidate, githubJson, RELEASE_ARTIFACT_NAMES } from "./release-candidate.mjs";
+import { cleanupTmpDirectory } from "./tmp-cleanup.mjs";
 
 const commit = "a".repeat(40);
 const version = "0.1.6";
@@ -146,6 +147,6 @@ try {
   assert.throws(() => execFileSync(process.execPath, [script, "--commit", commit, "--version", "0.1.7"], { cwd: temporary, stdio: "pipe" }), /Release version mismatch/);
   assert.throws(() => execFileSync(process.execPath, [script, "--commit", commit, "--version", version], { cwd: temporary, env: { ...process.env, GITHUB_REF: "refs/tags/v0.1.7" }, stdio: "pipe" }), /Release tag mismatch/);
 } finally {
-  await rm(temporary, { recursive: true, force: true });
+  await cleanupTmpDirectory(temporary);
 }
 console.log("Release candidate checks passed");

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-release-progress-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -51,5 +52,5 @@ try {
   await assert.rejects(service.restartAfterUpdate(), /No installed update is waiting for a restart/, "a restart needs a finished update");
   console.log("release update progress checks passed");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

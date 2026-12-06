@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-cache-retention-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -100,5 +101,5 @@ try {
 
   console.log("cache retention checks passed");
 } finally {
-  await import("node:fs/promises").then(({ rm }) => rm(directory, { recursive: true, force: true }));
+  await cleanupTmpDirectory(directory);
 }

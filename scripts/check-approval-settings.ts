@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-approval-settings-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -50,5 +51,5 @@ try {
   await assert.rejects(saveApprovalSettings({ deleteCommands: "invalid" }), /on, off, or deny/);
   console.log("Approval settings scoping checks passed.");
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await cleanupTmpDirectory(directory);
 }

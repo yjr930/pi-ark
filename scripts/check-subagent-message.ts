@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Model } 
 import type { SubagentConfiguration } from "../apps/server/src/subagents.ts";
 import type { SubagentRun } from "../apps/server/src/subagent-types.ts";
 import { defaultModelPresetSettings } from "../apps/server/src/model-presets.ts";
+import { cleanupTmpDirectory } from "./tmp-cleanup.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "pi-ark-subagent-message-"));
 process.env.PI_ARK_HOME = join(directory, "home");
@@ -200,4 +201,4 @@ try {
   assert.equal(buildSessionDisplayMessages(session(runningTarget.sessionId).sessionManager).some((message) => message.role === "user" && messageText(message).includes(mixedText)), true, "the mixed message reached its running target");
   assert.equal((await queuedOperation).status, "settled");
   console.log("subagent message checks passed");
-} finally { releaseAll(); await agents.dispose(); await rm(directory, { recursive: true, force: true }); }
+} finally { releaseAll(); await agents.dispose(); await cleanupTmpDirectory(directory); }
