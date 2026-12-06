@@ -1,6 +1,6 @@
 import { createContext } from "react";
 
-export const FileLinksContext = createContext<{ workspaceId: string } | undefined>(undefined);
+export const FileLinksContext = createContext<{ workspaceId: string; workspacePath: string } | undefined>(undefined);
 export const FILE_LINK_DELAY_MS = 1500;
 export const FILE_LINK_MAX_PATH = 2048;
 export const FILE_LINK_SCAN_CHARS = 2048;

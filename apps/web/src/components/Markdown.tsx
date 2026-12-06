@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, type MouseEvent 
 import { parseInternalSessionLink, sessionPermalink } from "../permalinks";
 import { FileLinksContext } from "../file-links";
 import { enhanceFileLinks } from "../file-link-dom";
+import { workspaceImageUrl } from "../markdown-images";
 
 export const MarkdownLineBreaksContext = createContext(true);
 
@@ -13,8 +14,11 @@ const pageScopedHtmlSelector = pageScopedHtmlTags.join(", ");
 export function Markdown({ source, className = "", resolveImage, onImageOpen, fileBasePath = "" }: { source: string; className?: string; resolveImage?: (source: string) => string; onImageOpen?: (source: string, alt: string) => void; fileBasePath?: string }) {
   const markdownLineBreaks = useContext(MarkdownLineBreaksContext);
   const fileLinks = useContext(FileLinksContext);
+  const workspaceId = fileLinks?.workspaceId;
+  const workspacePath = fileLinks?.workspacePath;
   const article = useRef<HTMLElement>(null);
   const html = useMemo(() => {
+    const resolveImageSource = resolveImage ?? (workspaceId && workspacePath ? (value: string) => workspaceImageUrl(value, workspaceId, workspacePath) : undefined);
     const parsed = new DOMParser().parseFromString(marked.parse(source, { async: false, breaks: markdownLineBreaks }) as string, "text/html");
     for (const element of parsed.querySelectorAll(pageScopedHtmlSelector)) element.replaceWith(parsed.createTextNode(element.textContent || ""));
     for (const link of parsed.querySelectorAll("a")) {
@@ -29,7 +33,7 @@ export function Markdown({ source, className = "", resolveImage, onImageOpen, fi
     const document = new DOMParser().parseFromString(sanitized, "text/html");
     for (const image of document.querySelectorAll("img")) {
       const imageSource = image.getAttribute("src");
-      if (imageSource && resolveImage) image.src = resolveImage(imageSource);
+      if (imageSource && resolveImageSource) image.src = resolveImageSource(imageSource);
       image.loading = "lazy";
     }
     for (const link of document.querySelectorAll("a")) {
@@ -37,7 +41,7 @@ export function Markdown({ source, className = "", resolveImage, onImageOpen, fi
       link.rel = "noreferrer noopener";
     }
     return document.body.innerHTML;
-  }, [source, resolveImage, markdownLineBreaks]);
+  }, [source, resolveImage, workspaceId, workspacePath, markdownLineBreaks]);
 
   useEffect(() => {
     if (article.current && fileLinks?.workspaceId) return enhanceFileLinks(article.current, fileLinks.workspaceId, fileBasePath);

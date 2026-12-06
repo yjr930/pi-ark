@@ -182,6 +182,10 @@ Agent 的 `bash` 命令包含删除文件的命令时，Pi-Ark 按有效审批�
 
 标准本地链接在确认前点击时立即发起异步确认，确认后打开 Files；已经确认的链接支持浏览器的修饰键操作。Copy Markdown、Session 的原始内容与现有提示词保持原样。
 
+### 消息中的图片
+
+Conversation 中的 Markdown 图片按当前 Workspace 解析。地址先进行一次 percent-encoding 解码，再按解码后的路径解析。相对路径基于 Workspace 根目录；Workspace 内的绝对路径转换为 Workspace-relative path 后读取。`http://`、`https://`、`data:`、`blob:` 等带 URI scheme 的地址和 `//host/...` 形式的地址按原文加载。Workspace 外的绝对路径、通过 `..` 离开 Workspace 的相对路径、包含控制字符的地址和超过 2048 个字符的地址保持原文。对话中的 Markdown 图片最大高度为 420 px，点击图片打开 lightbox。Files 的 Markdown 预览仍按当前文件所在目录解析相对图片路径。
+
 ### Agent 读取内部链接
 
 Agent 自带 `read_pi_ark_link`，用户可以在消息中提供 Pi-Ark 的 Workspace、Session 或 Message link。工具按当前服务的 Workspace registry 解析目标，并返回目标内容及其来源标识。Message link 接受短 Message ID 和旧数字目标，返回的 Message link 使用短 Message ID。工具与页面共用完整活动分支的 display projection，因此也可以读取 compact 之前的消息。
@@ -288,7 +292,7 @@ Files 页面的目录 breadcrumb 横跨文件列表和阅读区域，长目录�
 
 桌面端可以拖动文件列表与阅读区域之间的 separator，调整后的文件列表宽度保存在浏览器 localStorage。移动端使用上下堆叠布局。预览文件时，目录路径右侧的 Hide directory 可以收起文件列表，阅读区域使用腾出的高度。Show directory 可以恢复文件列表，当前的文件预览保持原样。进入目录时，页面显示该目录的文件列表。每个文件和目录右侧的 action menu 可以复制服务器绝对路径或 Workspace-relative path；每个文件的 menu 还提供 Download。
 
-Markdown 文件使用与 conversation 相同的安全 Markdown renderer，并支持相对图片路径。PNG、JPEG、GIF 和 WebP 文件在阅读区域内按可用空间预览，其他文本文件使用代码视图。选中文件的 header 始终提供 Download；binary file 或超过 Workspace 预览上限的文件显示下载状态，不读取文件内容。Global Settings 的 Files 类别可以控制 dotfile 显示和最大预览大小；预览大小默认是 10 MB，可以设置为 1–100 MB。Pi-Ark 自身的 `.pi-ark` 状态目录始终不进入文件列表。
+Markdown 文件使用与 conversation 相同的安全 Markdown renderer，相对图片路径基于当前文件所在目录。PNG、JPEG、GIF 和 WebP 文件在阅读区域内按可用空间预览，其他文本文件使用代码视图。选中文件的 header 始终提供 Download；binary file 或超过 Workspace 预览上限的文件显示下载状态，不读取文件内容。Global Settings 的 Files 类别可以控制 dotfile 显示和最大预览大小；预览大小默认是 10 MB，可以设置为 1–100 MB。Pi-Ark 自身的 `.pi-ark` 状态目录始终不进入文件列表。
 
 ## Terminal
 
