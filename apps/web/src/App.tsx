@@ -11,6 +11,7 @@ import { NameDialog } from "./components/NameDialog";
 import { SessionList } from "./components/SessionList";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { appLocation, fileLocation, memoryLocation, parseInternalSessionLink, readPermalink, sessionLocation, sessionPermalink, workspaceLocation, type AppPage, type InternalSessionTarget } from "./permalinks";
+import { conversationSticksToBottom } from "./conversation-scroll";
 import { basePath } from "./base-path";
 import { readAgentReturnPosition, withAgentReturnPosition } from "./navigation-history";
 import { cacheSessionList, cacheSessionUiState, deleteCachedSessionSnapshot, getCachedSessionList, getCachedSessionUiState, initializeSessionCache, sessionCacheKey } from "./session-cache";
@@ -371,7 +372,7 @@ export default function App() {
   function rememberAgentPosition() {
     if (page !== "agent" || !sessionId) return false;
     const conversation = document.querySelector<HTMLDivElement>(".conversation");
-    const position = { workspaceId, sessionId, messageId: targetMessageId, leafEntryId, scrollTop: conversation?.scrollTop || 0, followOutput: conversation ? conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight <= 96 : true };
+    const position = { workspaceId, sessionId, messageId: targetMessageId, leafEntryId, scrollTop: conversation?.scrollTop || 0, followOutput: conversation ? conversationSticksToBottom(conversation) : true };
     window.history.replaceState(withAgentReturnPosition(window.history.state, position), "");
     return true;
   }

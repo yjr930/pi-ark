@@ -1,9 +1,10 @@
-import { FormEvent, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ClipboardEvent as ReactClipboardEvent, type ReactNode } from "react";
+import { FormEvent, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ClipboardEvent as ReactClipboardEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Archive, ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, CircleStop, Clock3, Copy, File as FileIcon, FileText, GitFork, Info, Link2, LoaderCircle, Paperclip, Pencil, RefreshCw, RotateCcw, ShieldAlert, Sparkles, Trash2, TriangleAlert, Undo2, UserRound, Wrench, X } from "lucide-react";
 import { api, websocketUrl } from "../api";
 import { connectionWatchdogIntervalMs, isConnectionStale, reconnectDelay } from "../connection-retry";
 import { buildConversationSegments, buildToolCallGroups, toolCallLabel } from "../conversation";
+import { conversationSticksToBottom } from "../conversation-scroll";
 import { formatMessageTime } from "../message-time";
 import { internalMessageLink, internalSessionLink, sessionPermalink } from "../permalinks";
 import { cacheSessionSnapshot, cacheSessionUiState, getCachedSessionSnapshot, getCachedSessionUiState, sessionCacheKey, type CachedSessionAttachment } from "../session-cache";
@@ -541,6 +542,11 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
   const conversationRef = useRef<HTMLDivElement>(null);
   const followOutputRef = useRef(restorePosition?.followOutput ?? true);
   const restoredPositionRef = useRef<typeof restorePosition>(undefined);
+  const restorePositionRef = useRef(restorePosition);
+  const programmaticScrollRef = useRef(false);
+  const programmaticScrollClearFrameRef = useRef<number | undefined>(undefined);
+  const conversationMetricsRef = useRef<{ scrollHeight: number; scrollTop: number } | undefined>(undefined);
+  const messageNumberOffsetRef = useRef(snapshot?.messageNumberOffset || 0);
   const infoRef = useRef<HTMLDivElement>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -548,6 +554,20 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
   const scrolledPermalinkRef = useRef("");
   const sessionListedRef = useRef(sessions.some((item) => item.id === session.id));
   const changeDisclosure = useCallback<DisclosureChange>((key, open) => setDisclosures((current) => current[key] === open ? current : { ...current, [key]: open }), []);
+
+  /** Marks the scroll events of a scripted scroll assignment as programmatic, so that they keep the follow flag untouched. */
+  const markProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = true;
+    if (programmaticScrollClearFrameRef.current !== undefined) window.cancelAnimationFrame(programmaticScrollClearFrameRef.current);
+    programmaticScrollClearFrameRef.current = window.requestAnimationFrame(() => { programmaticScrollClearFrameRef.current = undefined; programmaticScrollRef.current = false; });
+  }, []);
+  /** Sets the message list to the newest output. */
+  const pinConversationToBottom = useCallback((conversation: HTMLDivElement) => {
+    markProgrammaticScroll();
+    conversation.scrollTop = conversation.scrollHeight;
+  }, [markProgrammaticScroll]);
+  useLayoutEffect(() => { restorePositionRef.current = restorePosition; }, [restorePosition]);
+  useEffect(() => () => { if (programmaticScrollClearFrameRef.current !== undefined) window.cancelAnimationFrame(programmaticScrollClearFrameRef.current); }, []);
 
   // The parent keys Chat by the current view. Ignore reload responses after leaving it.
   useLayoutEffect(() => () => { reloadRequestRef.current = null; }, []);
@@ -575,7 +595,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     textarea.style.overflowY = textarea.scrollHeight > maxHeight + 1 ? "auto" : "hidden";
   }, [draft]);
   useEffect(() => {
-    setInfoOpen(false); setRenameOpen(false); setForkDialog(null); setRollbackEntryId(null); setStickyUserMessageId(undefined); setLoadingEarlierMessages(false); setQueuedEditCandidate(null); setQueueBusy(false); setPendingQueuedMessages([]); setOptimisticQueueOperations([]); setRetryNotice(null); setStatus(cachedSnapshot ? "Refreshing conversation" : "Connecting session"); rollbackDraftRef.current = ""; scrolledPermalinkRef.current = ""; followOutputRef.current = restorePosition?.followOutput ?? true;
+    setInfoOpen(false); setRenameOpen(false); setForkDialog(null); setRollbackEntryId(null); setStickyUserMessageId(undefined); setLoadingEarlierMessages(false); setQueuedEditCandidate(null); setQueueBusy(false); setPendingQueuedMessages([]); setOptimisticQueueOperations([]); setRetryNotice(null); setStatus(cachedSnapshot ? "Refreshing conversation" : "Connecting session"); rollbackDraftRef.current = ""; scrolledPermalinkRef.current = ""; followOutputRef.current = restorePosition?.followOutput ?? true; programmaticScrollRef.current = false; conversationMetricsRef.current = undefined; messageNumberOffsetRef.current = snapshot?.messageNumberOffset || 0;
     streamingRef.current = null; pendingUpdatesRef.current = []; window.clearTimeout(flushTimerRef.current); flushTimerRef.current = undefined;
     let active = true;
     let socket: WebSocket | null = null;
@@ -764,16 +784,32 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     return () => document.removeEventListener("mousedown", close);
   }, [infoOpen]);
 
+  /**
+   * The load-earlier command prepends older messages, so the height the new content adds above the viewport is the shift that keeps the reader on the same message.
+   * The message list disables scroll anchoring, so the offset is restored here instead of by the browser.
+   */
+  useLayoutEffect(() => {
+    const conversation = conversationRef.current;
+    const metrics = conversationMetricsRef.current;
+    const offset = snapshot?.messageNumberOffset || 0;
+    if (!conversation || !metrics || offset >= messageNumberOffsetRef.current || followOutputRef.current) return;
+    const addedHeight = conversation.scrollHeight - metrics.scrollHeight;
+    if (addedHeight === 0) return;
+    markProgrammaticScroll();
+    conversation.scrollTop = metrics.scrollTop + addedHeight;
+  }, [snapshot?.messageNumberOffset, markProgrammaticScroll]);
   useLayoutEffect(() => {
     const conversation = conversationRef.current;
     if (!conversation || !snapshot) return;
     const restoring = restorePosition && restoredPositionRef.current !== restorePosition;
     if (restoring) conversation.scrollTop = restorePosition.scrollTop;
-    else if ((!targetMessageId || restorePosition) && followOutputRef.current) conversation.scrollTop = conversation.scrollHeight;
+    else if ((!targetMessageId || restorePosition) && followOutputRef.current) pinConversationToBottom(conversation);
     updateConversationPosition(conversation);
     if (restoring) followOutputRef.current = restorePosition.followOutput;
     restoredPositionRef.current = restorePosition;
-  }, [snapshot?.messages, snapshot?.isStreaming, snapshot?.activity, targetMessageId, restorePosition]);
+    messageNumberOffsetRef.current = snapshot.messageNumberOffset || 0;
+    rememberConversationMetrics(conversation);
+  }, [snapshot?.messages, snapshot?.isStreaming, snapshot?.activity, targetMessageId, restorePosition, pinConversationToBottom]);
   const resolvedTargetMessageId = targetMessageId ? snapshot?.targetMessageId || (/^m[0-9a-z]{6}$/.test(targetMessageId) ? targetMessageId : undefined) : undefined;
   useEffect(() => {
     if (restorePosition || !resolvedTargetMessageId || !snapshot) return;
@@ -798,6 +834,23 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
   const runtimeError = !commandNotice && status === "Ready" && runtimeStatus?.state === "error" ? runtimeStatus.errorMessage || "Session error" : undefined;
   const displayStatus = commandNotice?.message ?? (runtimeError ? "Error" : Boolean(snapshot?.waitingForApproval) ? "Waiting for approval" : Boolean(snapshot?.waitingForAnswer) ? "Waiting for answer" : status === "AI is working" && isSubagent ? "SubAgent is working" : status);
   const allMessages = useMemo(() => snapshot?.messages.filter((message) => message.role !== "system") || [], [snapshot]);
+  const conversationHasContent = !isLoading && allMessages.length > 0;
+  /** Keeps the newest output in view when the content grows without a new snapshot, for example a tool row that expands, a run collapse that opens, or streamed Markdown that reflows. */
+  useEffect(() => {
+    const conversation = conversationRef.current;
+    const content = conversation?.querySelector<HTMLElement>(".conversation-content");
+    if (!conversation || !content) return;
+    const observer = new ResizeObserver(() => {
+      const current = conversationRef.current;
+      if (!current || !followOutputRef.current) return;
+      // A permalink target owns the scroll position until the reader scrolls, which matches the pin condition of the layout effect above.
+      if (targetMessageId && !restorePositionRef.current) return;
+      if (restorePositionRef.current && restoredPositionRef.current !== restorePositionRef.current) return;
+      pinConversationToBottom(current);
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [session.id, conversationHasContent, targetMessageId, pinConversationToBottom]);
   const messageNumberOffset = snapshot?.messageNumberOffset || 0;
   const stickyUserMessage = stickyUserMessageId ? allMessages.find((message) => message.messageId === stickyUserMessageId) : undefined;
   const stickyUserText = stickyUserMessage?.role === "user" ? messageMarkdown(stickyUserMessage).trim().split("\n", 1)[0] || `${roles.user} message` : "";
@@ -860,8 +913,14 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     setLoadingEarlierMessages(true);
     if (!send({ type: "load-earlier" })) setLoadingEarlierMessages(false);
   }
-  function updateConversationPosition(element: HTMLDivElement) {
-    followOutputRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 96;
+  function updateConversationPosition(element: HTMLDivElement, options?: { fromScroll?: boolean }) {
+    if (options?.fromScroll && programmaticScrollRef.current) {
+      // A pin or the prepend compensation moved the view to a scripted position; this scroll event reports that position and leaves the follow flag alone.
+      programmaticScrollRef.current = false;
+      if (programmaticScrollClearFrameRef.current !== undefined) { window.cancelAnimationFrame(programmaticScrollClearFrameRef.current); programmaticScrollClearFrameRef.current = undefined; }
+    } else {
+      followOutputRef.current = conversationSticksToBottom(element);
+    }
     const containerTop = element.getBoundingClientRect().top;
     let nextUserMessageId: string | undefined;
     for (const userMessage of element.querySelectorAll<HTMLElement>(".message-user[data-message-id]")) {
@@ -870,6 +929,28 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
       nextUserMessageId = userMessage.dataset.messageId;
     }
     setStickyUserMessageId((current) => current === nextUserMessageId ? current : nextUserMessageId);
+    rememberConversationMetrics(element);
+  }
+  /** Stores the geometry the reader currently sees, so a prepended page can be compensated by the height it added above the viewport. */
+  function rememberConversationMetrics(element: HTMLDivElement) {
+    conversationMetricsRef.current = { scrollHeight: element.scrollHeight, scrollTop: element.scrollTop };
+  }
+  /** Reports whether some element between the wheel target and the composer form scrolls in the direction of the wheel delta. */
+  function scrollsInsideComposer(target: EventTarget | null, form: HTMLFormElement, deltaY: number): boolean {
+    for (let element = target instanceof Element ? target : null; element && element !== form; element = element.parentElement) {
+      if (element.scrollHeight <= element.clientHeight + 1) continue;
+      const remaining = deltaY > 0 ? element.scrollHeight - element.clientHeight - element.scrollTop : element.scrollTop;
+      if (remaining > 1) return true;
+    }
+    return false;
+  }
+  /** Wheel over the composer area moves the message list while no composer element under the pointer scrolls in that direction. */
+  function forwardComposerWheel(event: ReactWheelEvent<HTMLFormElement>) {
+    const conversation = conversationRef.current;
+    if (!conversation || event.deltaY === 0) return;
+    if (scrollsInsideComposer(event.target, event.currentTarget, event.deltaY)) return;
+    conversation.scrollBy({ top: event.deltaY });
+    updateConversationPosition(conversation);
   }
   function locateMessage(messageId: string) {
     const conversation = conversationRef.current;
@@ -1162,11 +1243,11 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     </header>
     {leafEntryId && <div className="historical-branch-banner"><span>Historical conversation branch</span><SessionReference link={`pi-ark://workspace/${encodeURIComponent(workspace.id)}/session/${encodeURIComponent(session.id)}`}>Open current conversation</SessionReference></div>}
     {subagentListOpen && agentItems.length > 0 && <SubagentList items={agentItems} sessionId={session.id} />}</div>
-    <div ref={conversationRef} className={`conversation ${isLoading ? "conversation-loading" : allMessages.length === 0 ? "conversation-empty" : ""}`} onScroll={(event) => updateConversationPosition(event.currentTarget)}>
+    <div ref={conversationRef} className={`conversation ${isLoading ? "conversation-loading" : allMessages.length === 0 ? "conversation-empty" : ""}`} onScroll={(event) => updateConversationPosition(event.currentTarget, { fromScroll: true })}>
       {isLoading ? <div className="session-loading" role="status" aria-live="polite"><div className="session-loading-icon"><LoaderCircle size={20} /></div><div><strong>Loading conversation</strong><span>{status}</span></div><div className="session-loading-progress" aria-label="Session loading progress"><i /></div></div> : allMessages.length === 0 ? <div className="empty-chat"><div className="empty-orb"><Sparkles size={28} /></div><h1>{isSubagent ? "SubAgent conversation" : "What are we building?"}</h1><p>{isSubagent ? <>Parent Agent manages this conversation in <strong>{workspace.name}</strong>.</> : <>Ask AI to inspect, explain, or change files in <strong>{workspace.name}</strong>.</>}</p></div> : <>{stickyUserMessage?.role === "user" && stickyUserMessageId && <div className="conversation-sticky-user"><button type="button" aria-label={`Go to ${roles.user} message ${stickyUserMessageId}`} onClick={() => locateMessage(stickyUserMessageId)}><span className="sticky-user-avatar"><UserRound size={15} /></span><span className="sticky-user-label">{roles.user}</span><span className="sticky-user-text" title={stickyUserText}>{stickyUserText}</span></button></div>}<div className="conversation-content">{snapshot?.hasEarlierMessages && <div className="conversation-history-page"><button type="button" disabled={loadingEarlierMessages} onClick={showEarlierMessages}>{loadingEarlierMessages ? "Loading earlier messages" : "Show earlier messages"}</button><span>{number(messageNumberOffset)} earlier messages</span></div>}<TurnMessages messages={allMessages} active={active} targetMessageId={restorePosition ? undefined : resolvedTargetMessageId} hideReasoning={hideReasoning} rollbackEntryId={snapshot?.rollbackEntryId} disclosures={disclosures} onDisclosureChange={changeDisclosure} onImageOpen={(source, alt) => setImageOpen({ source, alt })} onCopyLink={(messageId) => void navigator.clipboard.writeText(pinnedPiArkLink(internalMessageLink(workspace.id, session.id, messageId), leafEntryId))} onFork={(entryId) => { if (!actionBusy && !leafEntryId) void prepareFork(entryId); }} onRollback={setRollbackEntryId} />{retryNotice && <div className="ai-feed-segment"><div className="ai-feed-content"><div className="turn-warning retrying" role="status"><TriangleAlert size={14} /><div className="turn-warning-copy"><strong>Retrying after error (attempt {retryNotice.attempt} of {retryNotice.maxAttempts})</strong><span>{retryNotice.errorMessage}</span></div></div></div></div>}{active && <div className="working-row"><span /><span /><span /></div>}{snapshot?.activity && <SessionActivityRow activity={snapshot.activity} />}</div></>}
     </div>
     {!isLoading && snapshot?.subagents?.managed && !leafEntryId && <div className="subagent-managed-notice"><span>The parent is managing this task.</span><button type="button" className="stop-button" title="Stop" onClick={() => send({ type: "abort" })}><CircleStop size={18} /></button></div>}
-    {!isLoading && !leafEntryId && !isSubagent && <form className="composer" onSubmit={(event) => void submit(event)}>
+    {!isLoading && !leafEntryId && !isSubagent && <form className="composer" onSubmit={(event) => void submit(event)} onWheel={forwardComposerWheel}>
       {backgroundQuestions.length > 0 && <BackgroundQuestions groups={backgroundQuestions} busyId={questionBusyId} onAnswer={(toolCallId, answers) => questionUi.onAnswer(toolCallId, answers)} onDismiss={(toolCallId) => questionUi.onDismiss(toolCallId)} />}
       {pendingApprovals.length > 0 && <div className="tool-approval-notice" role="status"><ShieldAlert size={14} /><span>{pendingApprovals.length === 1 ? "A delete command is waiting for approval." : `${pendingApprovals.length} delete commands are waiting for approval.`}</span><button type="button" onClick={() => document.getElementById(`approval-${pendingApprovals[0].approvalId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>Show request</button></div>}
       {suggest && <ComposerSuggest kind={suggest.trigger.kind} query={suggest.trigger.query} items={suggest.items} selected={suggest.selected} loading={suggest.loading} truncated={suggest.truncated} onHover={(index) => setSuggest((current) => current ? { ...current, selected: index } : current)} onSelect={applySuggestItem} />}

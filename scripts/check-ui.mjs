@@ -832,6 +832,95 @@ try {
   await activePage.getByText("Live output at the bottom", { exact: true }).waitFor();
   await activePage.waitForTimeout(100);
   assert.ok(await activeConversation.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight <= 1));
+  // A collapsed row above the fold grows the content without a new snapshot; the list keeps the newest output in view.
+  const growthRow = ordinaryToolRows.first();
+  const growthBefore = await activeConversation.evaluate((element) => ({ scrollHeight: element.scrollHeight, scrollTop: element.scrollTop, clientHeight: element.clientHeight }));
+  assert.equal(await growthRow.locator(".feed-tool-details").evaluate((element) => element.open), false);
+  await growthRow.locator(".feed-tool-details > summary").evaluate((element) => element.click());
+  await growthRow.locator(".feed-tool-arguments").waitFor();
+  await activePage.waitForTimeout(200);
+  const growthAfter = await activeConversation.evaluate((element) => ({ scrollHeight: element.scrollHeight, scrollTop: element.scrollTop, clientHeight: element.clientHeight }));
+  const growthGap = growthAfter.scrollHeight - growthAfter.scrollTop - growthAfter.clientHeight;
+  assert.ok(growthAfter.scrollHeight > growthBefore.scrollHeight, JSON.stringify({ growthBefore, growthAfter }));
+  assert.ok(growthGap <= 1, JSON.stringify({ growthBefore, growthAfter, growthGap }));
+  // The composer forwards a wheel that no composer element under the pointer consumes to the message list.
+  const queuePanel = activePage.locator(".message-queue");
+  const queueScrollable = await queuePanel.evaluate((element) => { element.scrollTop = 0; return element.scrollHeight > element.clientHeight + 1; });
+  await activeConversation.evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
+  await activePage.waitForTimeout(100);
+  const readingHistoryScrollTop = await activeConversation.evaluate((element) => element.scrollTop);
+  assert.ok(readingHistoryScrollTop <= 1, JSON.stringify({ readingHistoryScrollTop }));
+  if (queueScrollable) {
+    const queueBox = await queuePanel.boundingBox();
+    assert.ok(queueBox);
+    await activePage.mouse.move(queueBox.x + queueBox.width / 2, queueBox.y + queueBox.height / 2);
+    const queueWheelState = await queuePanel.evaluate((element) => ({ scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }));
+    const queueRemaining = queueWheelState.scrollHeight - queueWheelState.clientHeight - queueWheelState.scrollTop;
+    await activePage.mouse.wheel(0, Math.min(20, queueRemaining - 1));
+    await activePage.waitForTimeout(200);
+    const queueWheelScrollTop = await activeConversation.evaluate((element) => element.scrollTop);
+    const queueWheelAfter = await queuePanel.evaluate((element) => ({ scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }));
+    assert.ok(queueWheelScrollTop <= 1, JSON.stringify({ queueScrollable, queueWheelState, queueRemaining, queueWheelAfter, queueWheelScrollTop }));
+    await queuePanel.evaluate((element) => { element.scrollTop = 0; });
+  }
+  const composerWheelPoint = await activePage.locator(".composer").evaluate((form) => {
+    const bounds = form.getBoundingClientRect();
+    const scrollable = (element) => element.scrollHeight > element.clientHeight + 1;
+    for (let y = Math.round(bounds.top + 5); y < bounds.bottom - 5; y += 4) {
+      for (let x = Math.round(bounds.left + 20); x < bounds.right - 60; x += 20) {
+        const element = document.elementFromPoint(x, y);
+        if (!element || !form.contains(element)) continue;
+        let blocked = false;
+        for (let node = element; node && node !== form; node = node.parentElement) if (scrollable(node)) { blocked = true; break; }
+        if (!blocked) return { x, y, tag: element.tagName, className: typeof element.className === "string" ? element.className : "" };
+      }
+    }
+    return undefined;
+  });
+  assert.ok(composerWheelPoint, "Composer area has a point outside its scrollable children");
+  await activePage.mouse.move(composerWheelPoint.x, composerWheelPoint.y);
+  const composerWheelBefore = await activeConversation.evaluate((element) => element.scrollTop);
+  await activePage.mouse.wheel(0, 120);
+  await activePage.waitForTimeout(200);
+  const composerWheelAfter = await activeConversation.evaluate((element) => element.scrollTop);
+  assert.ok(composerWheelAfter > composerWheelBefore, JSON.stringify({ composerWheelBefore, composerWheelAfter, composerWheelPoint }));
+  // A page of earlier messages keeps the message under the viewport in place.
+  const messagesBeforeEarlierPage = activeMessages;
+  const earlierPageAnchor = messagesBeforeEarlierPage.find((message) => message.role === "user" && message.content?.[0]?.text === "History question 6");
+  assert.ok(earlierPageAnchor?.messageId, "The fixture carries the anchor message");
+  delete activeSnapshot.session.messageSliceOffset;
+  activeSnapshot.session.messageNumberOffset = 8;
+  activeSnapshot.session.hasEarlierMessages = true;
+  activeSnapshot.session.messages = messagesBeforeEarlierPage;
+  activeSocket.send(JSON.stringify(activeSnapshot));
+  await activePage.locator(".conversation-history-page > span").filter({ hasText: "8 earlier messages" }).waitFor();
+  await activeConversation.evaluate((element, messageId) => {
+    const target = element.querySelector(`.message-user[data-message-id="${messageId}"]`);
+    element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - 120;
+    element.dispatchEvent(new Event("scroll"));
+  }, earlierPageAnchor.messageId);
+  await activePage.waitForTimeout(150);
+  await activeConversation.evaluate((element) => element.dispatchEvent(new Event("scroll")));
+  await activePage.waitForTimeout(50);
+  const earlierPageAnchorTop = await activePage.evaluate((messageId) => document.querySelector(`.message-user[data-message-id="${messageId}"]`).getBoundingClientRect().top, earlierPageAnchor.messageId);
+  const earlierPageConversationTop = await activeConversation.evaluate((element) => element.getBoundingClientRect().top);
+  assert.ok(earlierPageAnchorTop > earlierPageConversationTop, JSON.stringify({ earlierPageAnchorTop, earlierPageConversationTop }));
+  const earlierPageMessages = [1, 2, 3, 4].map((index) => ({ role: index % 2 === 1 ? "user" : "assistant", content: [{ type: "text", text: `Earlier page message ${index}` }], timestamp: 100 + index, entryId: `earlier-page-${index}`, messageId: fixtureMessageId(900 + index) }));
+  activeSnapshot.session.messageNumberOffset = 4;
+  activeSnapshot.session.messages = [...earlierPageMessages, ...messagesBeforeEarlierPage];
+  activeSocket.send(JSON.stringify(activeSnapshot));
+  await activePage.getByText("Earlier page message 3", { exact: true }).waitFor();
+  assert.equal(await activePage.getByText("Earlier page message", { exact: false }).count(), 4);
+  await activePage.locator(".conversation-history-page > span").filter({ hasText: "4 earlier messages" }).waitFor();
+  await activePage.waitForTimeout(200);
+  const earlierPageAnchorAfterTop = await activePage.evaluate((messageId) => document.querySelector(`.message-user[data-message-id="${messageId}"]`).getBoundingClientRect().top, earlierPageAnchor.messageId);
+  assert.ok(Math.abs(earlierPageAnchorAfterTop - earlierPageAnchorTop) <= 2, JSON.stringify({ earlierPageAnchorTop, earlierPageAnchorAfterTop }));
+  activeSnapshot.session.messageNumberOffset = 0;
+  activeSnapshot.session.hasEarlierMessages = false;
+  activeSnapshot.session.messages = messagesBeforeEarlierPage;
+  activeSocket.send(JSON.stringify(activeSnapshot));
+  await activePage.locator(".conversation-history-page").waitFor({ state: "hidden" });
+  await activePage.waitForTimeout(150);
   const optimisticQueueRow = activePage.locator(".queued-message").filter({ hasText: "Queued follow-up 1" });
   await optimisticQueueRow.getByRole("button", { name: "Make steering" }).click();
   await optimisticQueueRow.getByText("Steering", { exact: true }).waitFor({ timeout: 250 });
