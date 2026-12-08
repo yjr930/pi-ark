@@ -20,6 +20,7 @@
 | [删除指令审批](design-tool-approval.md) | 产品设计、开发 | 删除命令的识别范围、全局/Workspace 审批模式、自动拒绝、`tool_call` 拦截、审批状态、子会话转交与界面 |
 | [Session 自动命名与自动分组](design-auto-naming-and-grouping.md) | 产品设计、开发 | 检查点时机、名称来源、分组选择、辅助模型、设置项与失败处理（计划中） |
 | [委派期间的 steering 与子会话消息](design-subagent-steering.md) | 产品设计、开发 | 委派等待的 steering gate、子会话追加消息、中断重发、结果回送与生命周期保护 |
+| [进程重启后的运行恢复](design-run-resume.md) | 产品设计、开发 | 运行日志、启动恢复扫描与租约、恢复决策矩阵、中断工具结果的合成、继续指令、恢复上限与内存加固（计划中） |
 
 ## 信息来源
 
