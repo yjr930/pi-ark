@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { atomicJson, compareVersions, delay, healthRequest, installationDefaults, migratedPath, optionalJson, readJson, shellQuote, stageRelease, switchRelease, systemdServiceUnit, validateVersion, verifySystemdUnit } from "./platform.mjs";
+import { atomicJson, compareVersions, delay, healthRequest, installationDefaults, migratedPath, optionalJson, readJson, shellQuote, stageRelease, switchRelease, systemdMemoryDefaults, systemdMemoryLimit, systemdServiceUnit, validateVersion, verifySystemdUnit } from "./platform.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
@@ -22,6 +22,8 @@ Usage: node scripts/install-release.mjs [options]
   --group <name>              Linux system service group
   --service-name <name>       Linux systemd service unit
   --cli-name <name>           Installed CLI name
+  --memory-high <size>        Linux systemd MemoryHigh limit (default: 1536M)
+  --memory-max <size>         Linux systemd MemoryMax limit (default: 2048M)
   --deferred-restart <seconds> Schedule a Linux systemd restart
   --help                      Display installation options
 `);
@@ -65,6 +67,11 @@ const deferredRestartRaw = option("--deferred-restart", undefined);
 const deferredRestart = deferredRestartRaw === undefined ? undefined : Number(deferredRestartRaw);
 if (deferredRestart !== undefined && (!Number.isInteger(deferredRestart) || deferredRestart < 1 || deferredRestart > 300)) throw new Error("Deferred restart must be an integer from 1 to 300 seconds");
 if (portable && deferredRestart !== undefined) throw new Error("--deferred-restart is available for systemd installations");
+const memoryHighOption = option("--memory-high", undefined);
+const memoryMaxOption = option("--memory-max", undefined);
+if (portable && (memoryHighOption !== undefined || memoryMaxOption !== undefined)) throw new Error("--memory-high and --memory-max are available for systemd installations");
+const memoryHighOverride = memoryHighOption === undefined ? undefined : systemdMemoryLimit(memoryHighOption, "--memory-high");
+const memoryMaxOverride = memoryMaxOption === undefined ? undefined : systemdMemoryLimit(memoryMaxOption, "--memory-max");
 
 if (!portable && serviceUser !== "root") {
   try { execFileSync("id", [serviceUser], { stdio: "ignore" }); }
@@ -96,12 +103,14 @@ execFileSync(process.execPath, [join(source, "scripts/pi-ark.mjs"), "verify", "-
 const cliEnvironment = { NODE_ENV: "production", PI_ARK_NODE_PATH: process.execPath, PI_ARK_HOME: dataDir, PI_ARK_AGENT_DIR: join(dataDir, "pi-agent"), PI_ARK_INSTALL_PREFIX: prefix, PI_ARK_INSTANCE: instance, PI_ARK_BASE_PATH: basePath, PI_ARK_SERVICE_NAME: serviceName, PI_ARK_CLI_NAME: cliName, PI_ARK_PORTABLE: portable ? "1" : "0", ...(listenPort === undefined ? {} : { PI_ARK_PORT: String(listenPort) }) };
 const existingInstall = await optionalJson(join(prefix, "install.json"));
 if (listenPort === undefined && existingInstall?.environment?.PI_ARK_PORT) cliEnvironment.PI_ARK_PORT = existingInstall.environment.PI_ARK_PORT;
+const memoryHigh = memoryHighOverride ?? systemdMemoryLimit(existingInstall?.memoryHigh ?? systemdMemoryDefaults.high, "MemoryHigh");
+const memoryMax = memoryMaxOverride ?? systemdMemoryLimit(existingInstall?.memoryMax ?? systemdMemoryDefaults.max, "MemoryMax");
 const bin = join(prefix, "bin");
 const cliPath = join(bin, `${cliName}.mjs`);
-const unit = portable ? undefined : systemdServiceUnit({ prefix, nodePath: process.execPath, cliPath, environment: cliEnvironment, instance, serviceUser, serviceGroup });
+const unit = portable ? undefined : systemdServiceUnit({ prefix, nodePath: process.execPath, cliPath, environment: cliEnvironment, instance, serviceUser, serviceGroup, memoryHigh, memoryMax });
 if (!portable) await verifySystemdUnit(prefix, serviceName, unit);
 await switchRelease(prefix, destination);
-await atomicJson(join(prefix, "install.json"), { mode: portable ? "portable" : "systemd", nodePath: process.execPath, instance, dataDir, cliName, serviceName, environment: cliEnvironment });
+await atomicJson(join(prefix, "install.json"), { mode: portable ? "portable" : "systemd", nodePath: process.execPath, instance, dataDir, cliName, serviceName, ...(portable ? {} : { memoryHigh, memoryMax }), environment: cliEnvironment });
 await mkdir(bin, { recursive: true });
 await cp(join(source, "scripts/platform.mjs"), join(bin, "platform.mjs"));
 const cliLauncher = `#!/usr/bin/env node\nimport { pathToFileURL } from "node:url";\nimport { join } from "node:path";\nimport { readReleaseState } from "./platform.mjs";\nObject.assign(process.env, ${JSON.stringify(cliEnvironment)});\nconst state = await readReleaseState(${JSON.stringify(prefix)});\nif (!state.current) throw new Error("Pi-Ark has no current installed release");\nawait import(pathToFileURL(join(state.current, "scripts/pi-ark.mjs")).href);\n`;

@@ -116,6 +116,8 @@ Installer 使用以下参数创建实例：
 | `--base-path <path>` | 设置 public URL path，例如 `/pi-ark` |
 | `--service-name <name>` | 设置 systemd service unit |
 | `--cli-name <name>` | 设置稳定 CLI 的文件名；Linux 系统安装同时创建 `/usr/local/bin` command |
+| `--memory-high <size>` | 设置 Linux systemd unit 的 `MemoryHigh`，默认值 `1536M` |
+| `--memory-max <size>` | 设置 Linux systemd unit 的 `MemoryMax`，默认值 `2048M` |
 | `--prefix <path>` | 设置 release installation prefix |
 | `--data-dir <path>` | 设置独立的 Global data directory |
 | `--port <number>` | 修改已有或迁移后的 Global config 中的 listen port |
@@ -968,6 +970,12 @@ Portable 的 `start` 在后台启动，`stop` 通过本机管理通道请求停�
 例如，macOS 可以执行 `node "$HOME/Library/Application Support/Pi-Ark/app/bin/pi-ark.mjs" status`，Windows PowerShell 可以执行 `node "$env:LOCALAPPDATA\Pi-Ark\app\bin\pi-ark.mjs" status`。
 
 Linux 的系统安装通过 systemd 执行 start/stop/restart，`status` 显示 service 状态，`logs` 持续显示 service journal。双实例的 command name 分别为 `pi-ark-dev` 与 `pi-ark`。
+
+Linux 系统安装的 service unit 设置 `MemoryHigh=1536M` 与 `MemoryMax=2048M`。
+实例的 cgroup 内存用量达到 `MemoryHigh` 之后，内核提高该 cgroup 的内存回收压力，实例处理速度下降，主机上的其他实例继续运行。
+实例的 cgroup 内存用量达到 `MemoryMax` 之后，该 cgroup 内的内存分配开始失败，内核结束该 cgroup 内的进程以释放内存。
+安装时使用 `--memory-high <size>` 与 `--memory-max <size>` 修改这两个值，取值为数值加单位后缀（`K`、`M`、`G`），也可以写成 `infinity`；安装器把生效值保存到 `<prefix>/install.json`，后续安装沿用这份保存值。
+已经安装的实例执行 `sudo node "<prefix>/current/scripts/install-release.mjs"` 并带上该实例原有的安装参数，安装器重写 unit 文件并执行 `systemctl daemon-reload`，随后重启服务；`update` 只切换 release，unit 文件保持不变。
 
 `update` 安装 GitHub latest stable release，`rollback` 恢复 previous release，随后重新启动并执行 health check。`--no-restart` 可以将 release 切换与重启分开安排。两个操作都保留 Global data 与 Workspace data。`update` 依次输出检查 latest release、下载（包含已下载大小）、校验、安装和重启的状态；等待期间持续输出已等待时间。
 

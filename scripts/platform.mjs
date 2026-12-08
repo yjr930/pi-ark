@@ -147,10 +147,20 @@ export function systemdWorkingDirectory(path) {
   return String(path).replaceAll("%", "%%");
 }
 
-export function systemdServiceUnit({ prefix, nodePath, cliPath, environment, instance, serviceUser, serviceGroup }) {
+// MemoryHigh throttles reclaim inside the instance cgroup; MemoryMax is the hard limit for that cgroup.
+export const systemdMemoryDefaults = { high: "1536M", max: "2048M" };
+
+export function systemdMemoryLimit(value, name) {
+  const text = String(value).trim();
+  if (text === "infinity") return text;
+  if (!/^[1-9][0-9]{0,6}(?:K|M|G|T|P|E)$/i.test(text)) throw new Error(`${name} requires a size with a K, M, G, T, P or E suffix, or infinity`);
+  return `${text.slice(0, -1)}${text.slice(-1).toUpperCase()}`;
+}
+
+export function systemdServiceUnit({ prefix, nodePath, cliPath, environment, instance, serviceUser, serviceGroup, memoryHigh = systemdMemoryDefaults.high, memoryMax = systemdMemoryDefaults.max }) {
   const currentLink = join(prefix, "current");
   const unitEnvironment = Object.entries(environment).map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`).join("\n");
-  return `[Unit]\nDescription=Pi-Ark Web Agent (${instance})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=${serviceUser}\nGroup=${serviceGroup}\nWorkingDirectory=${systemdWorkingDirectory(currentLink)}\n${unitEnvironment}\nExecStartPre=${systemdQuote(nodePath)} ${systemdQuote(cliPath)} verify --release ${systemdQuote(currentLink)}\nExecStart=${systemdQuote(nodePath)} ${systemdQuote(cliPath)} serve\nRestart=always\nRestartSec=5\nTimeoutStopSec=60\nKillSignal=SIGTERM\nUMask=0077\nLimitNOFILE=65535\n\n[Install]\nWantedBy=multi-user.target\n`;
+  return `[Unit]\nDescription=Pi-Ark Web Agent (${instance})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=${serviceUser}\nGroup=${serviceGroup}\nWorkingDirectory=${systemdWorkingDirectory(currentLink)}\n${unitEnvironment}\nExecStartPre=${systemdQuote(nodePath)} ${systemdQuote(cliPath)} verify --release ${systemdQuote(currentLink)}\nExecStart=${systemdQuote(nodePath)} ${systemdQuote(cliPath)} serve\nRestart=always\nRestartSec=5\nTimeoutStopSec=60\nKillSignal=SIGTERM\nUMask=0077\nLimitNOFILE=65535\nMemoryHigh=${systemdMemoryLimit(memoryHigh, "MemoryHigh")}\nMemoryMax=${systemdMemoryLimit(memoryMax, "MemoryMax")}\n\n[Install]\nWantedBy=multi-user.target\n`;
 }
 
 export async function verifySystemdUnit(prefix, serviceName, unit) {
