@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { convertToLlm, createAgentSession, SessionManager, type AgentSession, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
@@ -30,7 +31,7 @@ import { answeredOutcome, deriveQuestionGroups, formatOutcomeMessage, normalizeQ
 import { SubagentService, subagentResult, SUBAGENT_ROLE_PROMPT, type DelegationTarget, type SubagentConfiguration } from "./subagents.js";
 import { resolveModelPreset, THINKING_LEVELS, type ModelPresetSettings } from "./model-presets.js";
 import { SessionAutomationService, type AutomationTarget } from "./session-automation.js";
-import { type SubagentRun, type SubagentTaskInput } from "./subagent-types.js";
+import { isSubagentActive, type SubagentRun, type SubagentTaskInput } from "./subagent-types.js";
 import { internalSessionLink, validLeafEntryId } from "./internal-links.js";
 import { createResourceLoader as createWorkspaceResourceLoader } from "./resource-loader.js";
 import { extensionToolNames } from "./extensions.js";
@@ -64,6 +65,16 @@ interface PendingApproval {
   cleanup?: () => void;
 }
 
+/** Caller-specific parts of the shared Session teardown. */
+interface TeardownOptions {
+  /** Payload for connected clients, sent before the queue is cleared. */
+  notice?: unknown;
+  /** Cleanup that runs after the queue is cleared and before the Session aborts. */
+  beforeAbort?: (handle: AgentHandle) => Promise<void>;
+  /** Close frame reason for connected clients; without it the sockets stay open. */
+  closeReason?: string;
+}
+
 interface AgentHandle {
   workspace: WorkspaceDefinition;
   systemPromptAppend: string;
@@ -80,6 +91,8 @@ interface AgentHandle {
   activeOperations: number;
   resourceReload?: Promise<void>;
   closing?: boolean;
+  /** When Pi-Ark last used this Session; the idle sweep compares it with the idle timeout. */
+  lastUsedAt: number;
   displayMessages?: ReturnType<typeof buildSessionDisplayMessages>;
   runtimeState: SessionRuntimeState;
   runtimeId: string;
@@ -189,6 +202,22 @@ const DISPLAY_PAGE_SIZE = 100;
 /** Minimum spacing between live model speed updates sent while a response streams. */
 const MODEL_SPEED_BROADCAST_MS = 250;
 
+/** How long a Session runtime stays loaded after its last use. */
+export const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 10 * 60_000;
+/** Interval of the idle eviction sweep. */
+const SESSION_IDLE_SWEEP_MS = 60_000;
+/** Environment override of the idle timeout, in milliseconds. */
+export const SESSION_IDLE_TIMEOUT_ENV = "PI_ARK_SESSION_IDLE_TIMEOUT_MS";
+
+function parseMilliseconds(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined;
+}
+
+/** Effective idle timeout, read once at load in the `PI_ARK_*` configuration style of this repository. */
+export const SESSION_IDLE_TIMEOUT_MS = parseMilliseconds(process.env[SESSION_IDLE_TIMEOUT_ENV]) ?? DEFAULT_SESSION_IDLE_TIMEOUT_MS;
+
 function isDisplayPageBoundary(message: ReturnType<typeof buildSessionDisplayMessages>[number]): boolean {
   return message.role === "user" || message.role === "compactionSummary" || message.role === "branchSummary";
 }
@@ -200,15 +229,74 @@ function previousDisplayPageStart(messages: ReturnType<typeof buildSessionDispla
   return nextStart;
 }
 
+/** The handle state that the idle eviction decision reads. */
+export interface IdleEvictionState {
+  /** Connected WebSocket clients. */
+  clients: number;
+  /** `AgentSession.isIdle`. */
+  idle: boolean;
+  /** `AgentSession.isBashRunning`. */
+  bashRunning: boolean;
+  activeOperations: number;
+  pendingQuestions: number;
+  pendingApprovals: number;
+  queueLength: number;
+  /** `AgentSession.pendingMessageCount`. */
+  pendingMessages: number;
+  rebuildingQueue: boolean;
+  /** Whether the runtime status is `running`. */
+  runtimeRunning: boolean;
+  /** Whether the Session runs a subagent task, owns a detached result, or is an active subagent task. */
+  subagentActive: boolean;
+  closing: boolean;
+  resourceReloading: boolean;
+  /** Whether the Session can be opened again after eviction: its JSONL exists, or its subagent task record is available. */
+  reopenable: boolean;
+  lastUsedAt: number;
+  now: number;
+  timeoutMs: number;
+}
+
+/**
+ * Whether the idle sweep may release this Session runtime. Each condition protects work that teardown
+ * would interrupt: clients, an operation or run in progress, the queue, questions and approvals,
+ * subagent work, a resource reload, and a Session that cannot be opened again.
+ */
+export function shouldEvictIdleSession(state: IdleEvictionState): boolean {
+  if (state.closing || state.resourceReloading || !state.reopenable) return false;
+  if (state.clients > 0 || state.activeOperations > 0 || state.rebuildingQueue) return false;
+  if (!state.idle || state.bashRunning || state.runtimeRunning) return false;
+  if (state.pendingQuestions > 0 || state.pendingApprovals > 0) return false;
+  if (state.queueLength > 0 || state.pendingMessages > 0) return false;
+  if (state.subagentActive) return false;
+  return state.now - state.lastUsedAt > state.timeoutMs;
+}
+
+/** MCP servers whose client a Session runtime owns; every stdio server owns one child process group. */
+function sessionMcpServers(session: AgentSession): string[] {
+  const servers = new Set<string>();
+  for (const tool of session.extensionRunner.getAllRegisteredTools()) {
+    const [namespace, server] = tool.definition.name.split("__");
+    if (namespace === "mcp" && server) servers.add(server);
+  }
+  return [...servers];
+}
+
 export class AgentService {
   private readonly handles = new Map<string, AgentHandle>();
   private readonly opening = new Map<string, Promise<AgentHandle>>();
+  /** In-flight idle evictions, so a caller that opens the same Session waits for the teardown. */
+  private readonly evictions = new Map<string, Promise<boolean>>();
   /** Session model preset selections, mirroring Session metadata for synchronous snapshots. */
   private readonly sessionPresets = new Map<string, string>();
   readonly subagents: SubagentService;
   private readonly sessionAutomation: SessionAutomationService;
   private readonly scheduledSnapshots = new WeakSet<AgentHandle>();
   private readonly fullSnapshots = new WeakSet<AgentHandle>();
+  private idleSweep?: ReturnType<typeof setInterval>;
+  private sweepTask?: Promise<number>;
+  private sweeping = false;
+  private disposed = false;
 
   private readonly sessionReader: SessionReader;
 
@@ -235,6 +323,9 @@ export class AgentService {
       resolveModel: (reference) => this.settings.modelRuntime.getModel(reference.provider, reference.id),
       complete: (model, context, signal) => this.settings.modelRuntime.completeSimple(model, context, { maxTokens: 128, signal }),
     });
+    this.idleSweep = setInterval(() => this.runIdleSweep(), SESSION_IDLE_SWEEP_MS);
+    // The sweep must not keep the process alive when the server shuts down.
+    this.idleSweep.unref();
   }
 
   private key(workspace: WorkspaceDefinition, sessionId: string): string {
@@ -542,21 +633,7 @@ export class AgentService {
     const key = this.key(workspace, sessionId);
     const handle = this.handles.get(key);
     if (!path && !handle && !this.subagents.store.findTask(workspace, sessionId)) throw Object.assign(new Error("Unknown agent session"), { statusCode: 404 });
-    if (handle) {
-      handle.closing = true;
-      await handle.resourceReload?.catch(() => undefined);
-      this.broadcast(handle, { type: "session-deleted" });
-      handle.session.clearQueue();
-      handle.steeringDeliveries = [];
-      await this.settleQuestions(handle, "deleted");
-      this.settleApprovals(handle, "deleted");
-      if (!handle.session.isIdle) await handle.session.abort();
-      handle.unsubscribe();
-      await this.shutdownSession(handle.session);
-      handle.session.dispose();
-      for (const client of handle.clients.keys()) client.close(1000, "Session deleted");
-      this.handles.delete(key);
-    }
+    if (handle) await this.teardownHandle(handle, { notice: { type: "session-deleted" }, beforeAbort: (target) => this.settleDeleted(target), closeReason: "Session deleted" });
     if (path) await unlink(path);
     await rm(join(workspace.path, ".pi-ark", "attachments", sessionId), { recursive: true, force: true });
     await removeSessionMetadata(workspace, sessionId);
@@ -782,6 +859,12 @@ export class AgentService {
     for (const pending of [...handle.pendingApprovals.values()]) this.finishApproval(pending, { approved: false, reason: formatApprovalDenialReason(pending.request.command, reason) });
   }
 
+  /** Closes the questions and approvals of a deleted Session with the `deleted` reason. */
+  private async settleDeleted(handle: AgentHandle): Promise<void> {
+    await this.settleQuestions(handle, "deleted");
+    this.settleApprovals(handle, "deleted");
+  }
+
   /** `tool_call` hook for bash delete commands. Subagent calls are shown in the parent Session. */
   private async requestDeleteApproval(workspace: WorkspaceDefinition, input: DeleteApprovalInput): Promise<ToolApprovalDecision> {
     const issued = this.handles.get(this.key(workspace, input.sessionId));
@@ -909,6 +992,7 @@ export class AgentService {
   private async withRuntimeOperation<T>(handle: AgentHandle, run: () => Promise<T>): Promise<T> {
     this.assertRuntimeAvailable(handle);
     handle.activeOperations += 1;
+    this.touch(handle);
     try { return await run(); }
     finally { handle.activeOperations -= 1; }
   }
@@ -971,8 +1055,12 @@ export class AgentService {
 
   private openOnce(workspace: WorkspaceDefinition, sessionId: string, open: () => Promise<AgentHandle>): Promise<AgentHandle> {
     const key = this.key(workspace, sessionId);
+    // An eviction removes the handle when it finishes. A caller that arrives meanwhile waits for the
+    // teardown and opens the Session from disk, so it never receives the handle being torn down.
+    const eviction = this.evictions.get(key);
+    if (eviction) return eviction.catch(() => undefined).then(() => this.openOnce(workspace, sessionId, open));
     const cached = this.handles.get(key);
-    if (cached) return Promise.resolve(cached);
+    if (cached) { this.touch(cached); return Promise.resolve(cached); }
     const pending = this.opening.get(key);
     if (pending) return pending;
     const operation = open();
@@ -1141,6 +1229,7 @@ export class AgentService {
       queueVersion: 0,
       queueRevision: 0,
       activeOperations: 0,
+      lastUsedAt: Date.now(),
       modelSpeed: new ModelSpeedTracker(),
       runtimeState: "ready",
       runtimeId: randomUUID(),
@@ -1157,6 +1246,7 @@ export class AgentService {
   }
 
   private onEvent(handle: AgentHandle, event: AgentSessionEvent): void {
+    this.touch(handle);
     if (event.type === "queue_update") {
       if (handle.rebuildingQueue) return;
       this.recordSteeringDeliveries(handle, event.steering);
@@ -1426,6 +1516,7 @@ export class AgentService {
   }
 
   private sendSnapshot(handle: AgentHandle, oneClient?: WebSocket, projectedMessages?: ReturnType<typeof buildSessionDisplayMessages>, options: { full?: boolean } = {}): void {
+    if (handle.clients.size > 0) this.touch(handle);
     const messages = projectedMessages || this.snapshotMessages(handle);
     const clientMessages = (state: AgentClientState) => state.leafEntryId ? buildSessionDisplayMessages(handle.session.sessionManager, undefined, state.leafEntryId) : messages;
     if (oneClient) {
@@ -1437,24 +1528,97 @@ export class AgentService {
   }
 
   private broadcast(handle: AgentHandle, payload: unknown): void {
+    if (handle.clients.size > 0) this.touch(handle);
     for (const [client, state] of handle.clients) if (!state.snapshotsOnly) send(client, payload);
+  }
+
+  /**
+   * Refreshes the idle timer of a Session. Idle eviction reads `lastUsedAt`, so every path that uses
+   * a Session has to refresh it. Instead of editing each API method, these choke points cover them:
+   * - `openOnce` resolves the handle for connect, prompt, queue operations, abort, approvals,
+   *   questions, steering, resource reload and subagent attach, and refreshes the timer there.
+   * - `withRuntimeOperation` and `onEvent` keep a handle alive while an accepted operation or an SDK
+   *   event is in progress.
+   * - `sendSnapshot` and `broadcast` refresh the timer of a Session with connected clients.
+   */
+  private touch(handle: AgentHandle): void {
+    handle.lastUsedAt = Date.now();
+  }
+
+  private idleEvictionState(handle: AgentHandle, now: number): IdleEvictionState {
+    const workspace = handle.workspace;
+    const sessionId = handle.session.sessionId;
+    const subagents = this.subagents.store.state(workspace, sessionId);
+    const source = this.subagents.store.findTask(workspace, sessionId);
+    const sessionFile = handle.session.sessionFile;
+    return {
+      clients: handle.clients.size,
+      idle: handle.session.isIdle,
+      bashRunning: handle.session.isBashRunning,
+      activeOperations: handle.activeOperations,
+      pendingQuestions: handle.pendingQuestions.size,
+      pendingApprovals: handle.pendingApprovals.size,
+      queueLength: handle.queue.length,
+      pendingMessages: handle.session.pendingMessageCount,
+      rebuildingQueue: handle.rebuildingQueue,
+      runtimeRunning: handle.runtimeState === "running",
+      subagentActive: subagents.managed
+        || this.subagents.managesSession(workspace, sessionId)
+        || this.subagents.hasDetached(workspace, sessionId)
+        || subagents.runs.some((run) => run.tasks.some((task) => isSubagentActive(task.state))),
+      closing: Boolean(handle.closing),
+      resourceReloading: Boolean(handle.resourceReload),
+      reopenable: (sessionFile !== undefined && existsSync(sessionFile)) || Boolean(source && !source.task.deleted),
+      lastUsedAt: handle.lastUsedAt,
+      now,
+      timeoutMs: SESSION_IDLE_TIMEOUT_MS,
+    };
+  }
+
+  /** Starts one sweep when the timer fires and no sweep is running. */
+  private runIdleSweep(): void {
+    if (this.disposed || this.sweeping) return;
+    this.sweeping = true;
+    const sweep = this.sweepIdleSessions().catch((error: unknown) => {
+      console.warn("[session-eviction] Sweep failed", error);
+      return 0;
+    }).finally(() => {
+      this.sweeping = false;
+      if (this.sweepTask === sweep) this.sweepTask = undefined;
+    });
+    this.sweepTask = sweep;
+  }
+
+  /** Releases Session runtimes whose last use is older than the idle timeout. */
+  private async sweepIdleSessions(): Promise<number> {
+    let evicted = 0;
+    for (const [key, handle] of [...this.handles]) {
+      const now = Date.now();
+      if (this.handles.get(key) !== handle || this.opening.has(key) || this.evictions.has(key)) continue;
+      if (!shouldEvictIdleSession(this.idleEvictionState(handle, now))) continue;
+      const sessionId = handle.session.sessionId;
+      const idleMs = now - handle.lastUsedAt;
+      const processes = sessionMcpServers(handle.session).length;
+      const eviction = this.teardownHandle(handle, { closeReason: "Session idle" });
+      this.evictions.set(key, eviction);
+      void eviction.finally(() => { if (this.evictions.get(key) === eviction) this.evictions.delete(key); }).catch(() => undefined);
+      try { if (!(await eviction)) continue; }
+      catch (error) {
+        console.warn(`[session-eviction] Teardown failed for ${sessionId}`, error);
+        continue;
+      }
+      evicted += 1;
+      console.info(`[session-eviction] ${JSON.stringify({ workspaceId: handle.workspace.id, sessionId, idleMs, processes })}`);
+    }
+    return evicted;
   }
 
   async closeWorkspace(workspace: WorkspaceDefinition): Promise<void> {
     const prefix = `${workspace.id}:`;
     await Promise.allSettled([...this.opening].filter(([key]) => key.startsWith(prefix)).map(([, promise]) => promise));
-    await Promise.allSettled([...this.handles].filter(([key]) => key.startsWith(prefix)).map(async ([key, handle]) => {
-      handle.closing = true;
-      await handle.resourceReload?.catch(() => undefined);
-      handle.session.clearQueue();
-      this.subagents.cancelDetached(workspace, handle.session.sessionId);
-      await this.subagents.stop(workspace, handle.session.sessionId);
-      if (!handle.session.isIdle) await handle.session.abort();
-      handle.unsubscribe();
-      for (const client of handle.clients.keys()) client.close(1000, "Workspace closed");
-      await this.shutdownSession(handle.session);
-      handle.session.dispose();
-      this.handles.delete(key);
+    await Promise.allSettled([...this.evictions].filter(([key]) => key.startsWith(prefix)).map(([, eviction]) => eviction));
+    await Promise.allSettled([...this.handles].filter(([key]) => key.startsWith(prefix)).map(async ([, handle]) => {
+      await this.teardownHandle(handle, { closeReason: "Workspace closed", beforeAbort: (target) => this.subagents.stop(target.workspace, target.session.sessionId) });
     }));
   }
 
@@ -1475,18 +1639,58 @@ export class AgentService {
     catch { /* Extension cleanup is best effort. */ }
   }
 
+  /**
+   * The one shutdown sequence of a loaded Session. The idle sweep, the delete path, the workspace
+   * close path and the process dispose path all end here, so the order lives in one place: mark the
+   * handle as closing, wait for a resource reload, clear the queue, cancel detached results, run the
+   * caller's cleanup, abort, unsubscribe, emit `session_shutdown`, dispose the Session, close the
+   * clients, and remove the handle from the registry. Clients are closed after the runtime is
+   * disposed, so a shutdown handler cannot deliver a payload to a socket that is already closed.
+   */
+  private async teardownHandle(handle: AgentHandle, options: TeardownOptions = {}): Promise<boolean> {
+    // Two paths can reach the same handle, for example a workspace close and a sweep. The first one
+    // claims the handle here and the other returns, so the sequence runs once.
+    if (handle.closing) return false;
+    const key = this.key(handle.workspace, handle.session.sessionId);
+    const sessionId = handle.session.sessionId;
+    handle.closing = true;
+    await handle.resourceReload?.catch(() => undefined);
+    if (options.notice !== undefined) this.broadcast(handle, options.notice);
+    handle.session.clearQueue();
+    handle.steeringDeliveries = [];
+    this.subagents.cancelDetached(handle.workspace, sessionId);
+    let removed = false;
+    try {
+      if (options.beforeAbort) await options.beforeAbort(handle);
+    } finally {
+      // Releasing the runtime runs even when the caller's cleanup failed, so MCP child processes and
+      // subscriptions do not outlive the handle.
+      if (!handle.session.isIdle) await handle.session.abort().catch(() => undefined);
+      handle.unsubscribe();
+      await this.shutdownSession(handle.session);
+      handle.session.dispose();
+      if (options.closeReason !== undefined) for (const client of handle.clients.keys()) client.close(1000, options.closeReason);
+      handle.clients.clear();
+      // A concurrent open can replace the map entry, so only the handle that is still registered is removed.
+      removed = this.handles.get(key) === handle;
+      if (removed) this.handles.delete(key);
+      // These maps are keyed by Session ID and would keep the ID after the runtime is released. The
+      // Session metadata restores the preset and the cache retention when the Session opens again.
+      this.sessionPresets.delete(sessionId);
+      cacheRetention.setOverride(sessionId, undefined);
+    }
+    return removed;
+  }
+
   async dispose(): Promise<void> {
+    this.disposed = true;
+    if (this.idleSweep) clearInterval(this.idleSweep);
+    this.idleSweep = undefined;
+    await this.sweepTask?.catch(() => undefined);
     for (const handle of this.handles.values()) this.subagents.cancelDetached(handle.workspace, handle.session.sessionId);
     await this.subagents.dispose();
     await Promise.allSettled([...this.opening.values()]);
-    await Promise.all([...this.handles.values()].map(async (handle) => {
-      handle.closing = true;
-      await handle.resourceReload?.catch(() => undefined);
-      handle.unsubscribe();
-      if (!handle.session.isIdle) await handle.session.abort();
-      await this.shutdownSession(handle.session);
-      handle.session.dispose();
-    }));
-    this.handles.clear();
+    await Promise.allSettled([...this.evictions.values()]);
+    await Promise.all([...this.handles.values()].map((handle) => this.teardownHandle(handle)));
   }
 }

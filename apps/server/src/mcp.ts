@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, extname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,9 +62,14 @@ const PLAYWRIGHT_SERVER = "playwright";
 const EXA_SERVER = "exa";
 const BUILTIN_SERVERS = new Set([PLAYWRIGHT_SERVER, EXA_SERVER]);
 const EXA_DESCRIPTION = "Web search and page content fetching (Exa). Use for current technical docs, papers and news. web_search_exa requires query and objective: objective names the documents that should rank first and the facts to extract. web_fetch_exa takes urls and accepts many URLs in one call. Exa limits the whole account to about 3 requests per second on the free tier, so this server runs a local queue that spaces calls and retries HTTP 429 with backoff; up to 8 parallel calls in one batch are safe. A result that mentions 429 means Exa is throttling the account, which is temporary: wait a few seconds and retry the same call instead of switching to another tool.";
-const PLAYWRIGHT_MCP_PACKAGE = "@playwright/mcp@0.0.85";
+const PLAYWRIGHT_MCP_NAME = "@playwright/mcp";
+const PLAYWRIGHT_MCP_PACKAGE = `${PLAYWRIGHT_MCP_NAME}@0.0.85`;
+const PLAYWRIGHT_MCP_CLI = `${PLAYWRIGHT_MCP_NAME}/cli.js`;
+const PLAYWRIGHT_DESCRIPTION = "Browser automation for web pages";
 const ADVANCED_CAPABILITIES = "--caps=config,network,storage,devtools,vision";
 const PLAYWRIGHT_BROWSER_ARGS = ["--browser=chromium", "--headless"];
+const LEGACY_PLAYWRIGHT_COMMANDS = new Set(["npx", "npm"]);
+const PLAYWRIGHT_CLI_PATTERN = /[\\/]@playwright[\\/]mcp[\\/]cli\.js$/;
 const COMMAND_TIMEOUT_MS = 120_000;
 const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -71,11 +77,15 @@ const MAX_INSTALL_LOG = 64 * 1024;
 
 const EXA_PROXY_MODULE = "agent-tools/exa-proxy.js";
 
+function nodeExecutable(): string {
+  return process.env.PI_ARK_NODE_PATH || process.execPath;
+}
+
 // The queue proxy is an internal MCP server, so the entry names this Node executable and the proxy module
 // next to the compiled server instead of the upstream URL.
 function exaProxyEntry(): Record<string, unknown> {
   return {
-    command: process.env.PI_ARK_NODE_PATH || process.execPath,
+    command: nodeExecutable(),
     args: [fileURLToPath(new URL(`./${EXA_PROXY_MODULE}`, import.meta.url))],
     enabled: true,
     exposure: "codemode",
@@ -83,19 +93,86 @@ function exaProxyEntry(): Record<string, unknown> {
   };
 }
 
+// @playwright/mcp 0.0.85 exports only the package entry, so the cli file resolves next to the package entry
+// when the cli.js subpath is not exported.
+function playwrightCliPath(): string {
+  const resolveFromServer = createRequire(import.meta.url);
+  try {
+    return resolveFromServer.resolve(PLAYWRIGHT_MCP_CLI);
+  } catch {
+    try {
+      const cli = join(dirname(resolveFromServer.resolve(PLAYWRIGHT_MCP_NAME)), "cli.js");
+      if (existsSync(cli)) return cli;
+      throw new Error(`${cli} does not exist`);
+    } catch (error) {
+      throw new Error(`Cannot resolve ${PLAYWRIGHT_MCP_CLI} from the installed server dependencies: ${error instanceof Error ? error.message : String(error)}. Install the dependencies with npm install in apps/server.`);
+    }
+  }
+}
+
+// The packaged server launches through the Node executable. An installation without the package keeps the
+// earlier npx launcher and reports why.
+let playwrightLaunchWarning = false;
+
+function playwrightLaunch(): { command: string; args: string[] } {
+  try {
+    return { command: nodeExecutable(), args: [playwrightCliPath()] };
+  } catch (error) {
+    if (!playwrightLaunchWarning) {
+      playwrightLaunchWarning = true;
+      console.error(`The playwright MCP server keeps starting through npx: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { command: "npx", args: [PLAYWRIGHT_MCP_PACKAGE] };
+  }
+}
+
 function defaultMcpConfig(): Record<string, unknown> {
+  const launch = playwrightLaunch();
   return {
     mcpServers: {
       [PLAYWRIGHT_SERVER]: {
-        command: "npx",
-        args: [PLAYWRIGHT_MCP_PACKAGE, ...PLAYWRIGHT_BROWSER_ARGS, ADVANCED_CAPABILITIES],
+        ...launch,
+        args: [...launch.args, ...PLAYWRIGHT_BROWSER_ARGS, ADVANCED_CAPABILITIES],
         enabled: false,
         exposure: "codemode",
-        description: "Browser automation for web pages",
+        description: PLAYWRIGHT_DESCRIPTION,
       },
       [EXA_SERVER]: exaProxyEntry(),
     },
   };
+}
+
+// Earlier versions launched the packaged server through npx, which adds an npm process to every session runtime.
+function isLegacyPlaywrightEntry(entry: Record<string, unknown>): boolean {
+  return typeof entry.command === "string"
+    && LEGACY_PLAYWRIGHT_COMMANDS.has(entry.command)
+    && Array.isArray(entry.args)
+    && entry.args[0] === PLAYWRIGHT_MCP_PACKAGE;
+}
+
+function isShippedPlaywrightLauncher(value: unknown): boolean {
+  return value === PLAYWRIGHT_MCP_PACKAGE || (typeof value === "string" && PLAYWRIGHT_CLI_PATTERN.test(value));
+}
+
+// An entry that launches the packaged server directly can still carry only the launcher and the optional
+// capability flag. Such an entry receives the default browser arguments.
+function upgradePlaywrightEntry(entry: Record<string, unknown>): Record<string, unknown> | undefined {
+  let next = entry;
+  if (isLegacyPlaywrightEntry(entry)) {
+    const launch = playwrightLaunch();
+    if (launch.command !== entry.command) {
+      const args = entry.args as unknown[];
+      next = { ...entry, command: launch.command, args: [...launch.args, ...args.slice(1)] };
+    }
+  }
+  const args = Array.isArray(next.args) ? next.args.filter((arg): arg is string => typeof arg === "string") : [];
+  const launcher = args[0];
+  const keepsDefaultArgs = isShippedPlaywrightLauncher(launcher) && args.every((arg) => arg === launcher || arg === ADVANCED_CAPABILITIES);
+  if (keepsDefaultArgs) {
+    const rewritten = [launcher, ...PLAYWRIGHT_BROWSER_ARGS, ...(args.includes(ADVANCED_CAPABILITIES) ? [ADVANCED_CAPABILITIES] : [])];
+    if (JSON.stringify(rewritten) !== JSON.stringify(args)) next = { ...next, args: rewritten };
+  }
+  return next === entry ? undefined : next;
 }
 
 // An entry that still points at the hosted URL with the shipped description is the one earlier versions wrote.
@@ -336,15 +413,10 @@ export class McpService {
         let changed = false;
         const current = servers[PLAYWRIGHT_SERVER];
         if (typeof current === "object" && current !== null && !Array.isArray(current)) {
-          const entry = current as Record<string, unknown>;
-          const args: string[] = Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [];
-          const usesDefaultArgs = args.filter((arg) => arg !== PLAYWRIGHT_MCP_PACKAGE && arg !== ADVANCED_CAPABILITIES).length === 0;
-          if (usesDefaultArgs && !args.includes("--browser=") && !args.includes("--executable-path")) {
-            const next = [PLAYWRIGHT_MCP_PACKAGE, ...PLAYWRIGHT_BROWSER_ARGS, ...(args.includes(ADVANCED_CAPABILITIES) ? [ADVANCED_CAPABILITIES] : [])];
-            if (JSON.stringify(next) !== JSON.stringify(args)) {
-              servers[PLAYWRIGHT_SERVER] = { ...entry, args: next };
-              changed = true;
-            }
+          const next = upgradePlaywrightEntry(current as Record<string, unknown>);
+          if (next) {
+            servers[PLAYWRIGHT_SERVER] = next;
+            changed = true;
           }
         }
         const currentExa = servers[EXA_SERVER];
@@ -443,7 +515,7 @@ export class McpService {
       const entry = current as Record<string, unknown>;
       const existing = Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [];
       const args = existing.filter((arg) => !arg.startsWith("--caps="));
-      if (!args.some((arg) => arg.startsWith("@playwright/mcp"))) args.unshift(PLAYWRIGHT_MCP_PACKAGE);
+      if (args.length === 0) args.push(...playwrightLaunch().args);
       if (enabled) args.push(ADVANCED_CAPABILITIES);
       servers[name] = { ...entry, args };
       await atomicWriteJson(path, config);
@@ -525,9 +597,9 @@ export class McpService {
   private async runBrowserInstall(): Promise<void> {
     try {
       await mkdir(piArkAgentDir, { recursive: true, mode: 0o700 });
-      const result = await runProcess(process.platform === "win32" ? "npx.cmd" : "npx", [PLAYWRIGHT_MCP_PACKAGE, "install-browser", "chromium", "--only-shell"], {
+      const result = await runProcess(nodeExecutable(), [playwrightCliPath(), "install-browser", "chromium", "--only-shell"], {
         cwd: piArkAgentDir,
-        env: { ...process.env, NO_COLOR: "1", npm_config_yes: "true" },
+        env: { ...process.env, NO_COLOR: "1" },
         timeoutMs: INSTALL_TIMEOUT_MS,
         onOutput: (chunk) => this.appendInstallLog(chunk),
       });

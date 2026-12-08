@@ -247,8 +247,8 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
       "description": "Web search and page content fetching (Exa). ... A result that mentions 429 means Exa is throttling the account, which is temporary: wait a few seconds and retry the same call instead of switching to another tool."
     },
     "playwright": {
-      "command": "npx",
-      "args": ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"],
+      "command": "<服务进程使用的 node>",
+      "args": ["<安装目录>/node_modules/@playwright/mcp/cli.js", "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"],
       "enabled": false,
       "exposure": "codemode",
       "description": "Browser automation for web pages"
@@ -258,7 +258,12 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 ```
 
 - 首次启动且 `mcp.json` 不存在时写入上面的内容；已有的 `mcp.json` 保留原内容，缺少 `exa` 条目时补上该条目。
+- `@playwright/mcp` 0.0.85 是 Server 的依赖，随发布包安装到 `<安装目录>/node_modules/@playwright/mcp`。
+- `playwright` 的 `command` 取 `PI_ARK_NODE_PATH`，没有该变量时取服务进程的可执行文件；`args` 的第一项是该包的 `cli.js`，每个 Session 直接启动 node，不产生 npm 包装进程。
 - `playwright` 固定版本 `0.0.85`，默认 `enabled: false`，用户首次启用时进入浏览器运行时检查。
+- 早期版本写入的 `playwright` 条目以 `npx @playwright/mcp@0.0.85` 启动。`ensureConfig()` 在 Server 启动时把这种条目迁移为 node 启动，并保留原有的 `enabled`、`exposure`、`description`、额外参数与其他字段。
+- 迁移只处理 `command` 为 `npx` 或 `npm`、且 `args[0]` 等于 `@playwright/mcp@0.0.85` 的条目；其他 `command` 或包版本的条目保持原样。
+- `playwright` 的 `args` 只含启动项与可选的 `--caps` 时，`ensureConfig()` 补上 `--browser=chromium` 与 `--headless`；迁移与参数补齐在同一次调用内完成，后续启动不再因该条目写文件。
 - `exa` 是 Pi-Ark 自带的本地 stdio server，默认 `enabled: true`，不需要密钥与额外运行时；`command` 取 `PI_ARK_NODE_PATH`，没有该变量时取服务进程的可执行文件。
 - 早期版本写入的 `exa` 条目是直连 `https://mcp.exa.ai/mcp` 的远程形式。`ensureConfig()` 遇到这种条目（`url` 指向 `mcp.exa.ai` 且 `description` 仍是出厂文本）时把它换成排队代理，保留 `enabled`、`exposure`、`toolExposure`、`timeout` 与 `env`；其他自定义条目保持原样。
 - `exposure` 默认 `codemode`，模型通过脚本调用工具，工具声明不常驻请求。
@@ -283,7 +288,7 @@ Exa 按账号限制每秒请求数：无密钥的免费连接约每秒 3 个请�
 
 - 浏览器二进制不进入 pi-ark 发布包，安装到 Playwright 的浏览器缓存目录；设置 `PLAYWRIGHT_BROWSERS_PATH` 时取该变量的值，否则 Linux 使用服务用户 home 下的 `.cache/ms-playwright`，macOS 使用 `Library/Caches/ms-playwright`，Windows 使用 `%LOCALAPPDATA%` 下的 `ms-playwright`。
 - 用户在 Settings 启用 `playwright` server 时，Server 检查缓存目录中是否存在 Chromium 目录。
-- 缺失时 Server 自动执行 `npx @playwright/mcp@0.0.85 install-browser chromium --only-shell`。
+- 缺失时 Server 自动执行 `node <安装目录>/node_modules/@playwright/mcp/cli.js install-browser chromium --only-shell`。
 - 安装任务在 Server 内串行执行，同一时间只允许一个任务。
 - 安装状态取 `Not installed`、`Installing`、`Installed`、`Failed`。
 - 安装失败时保留日志，server 保持停用；再次打开启用开关可以重试。

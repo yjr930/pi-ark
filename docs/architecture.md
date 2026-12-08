@@ -248,10 +248,35 @@ AgentService 按 `workspaceId:sessionId` 缓存运行时 handle。Handle 包含�
 - 共享的 queue rebuild promise 与 rebuild 状态
 - 当前活动 branch 的 display projection cache
 - Sidebar 使用的 runtime state、status revision、completed update revision 和最后一次 error message
+- 最后一次使用时间 `lastUsedAt`，空闲回收按该时间判断
 
 多个浏览器连接共享同一个 Session runtime。浏览器断开不会中止 Agent；重新连接会收到当前 snapshot。Session message/tree 变化时，AgentService 清除 display projection cache；后续 snapshot 重新构建 projection。
 
 Server 每 15 秒向 WebSocket 发送协议 ping 和 `ping` 消息；一个心跳周期内没有收到 pong 时 Server 关闭该连接。Web 在连接中断后按 500 ms 起步、逐次翻倍、上限 10 秒的等待时间重连，`online` 事件和文档恢复可见时立即重连，45 秒没有收到任何 Server 消息时关闭当前连接并重连。重连请求沿用已加载的 display window 起点（最近一次 snapshot 的 `messageNumberOffset`），成功后以最新 snapshot 替换 conversation 内容；composer 草稿保存在组件状态与浏览器 cache 中，conversation 阅读位置保持原来的滚动位置。
+
+### 空闲 Session 回收
+
+AgentHandle 记录 `lastUsedAt`，空闲检查按该时间戳与空闲超时判断一个 Session runtime 能否释放。时间戳在以下位置刷新：`openOnce` 覆盖 connect、prompt、queue 操作、abort、approval、question、steering、资源刷新和子会话接入；`withRuntimeOperation` 覆盖 handle 已解析之后开始的操作；`onEvent` 覆盖 SDK event；`sendSnapshot` 与 `broadcast` 覆盖发往已连接 clients 的 payload。
+
+Server 每 60 秒执行一次空闲检查，定时器用 `unref()` 注册，所以进程退出不需要等待它。以下条件全部满足时，Server 释放该 Session runtime：
+
+- 没有已连接的 WebSocket client。
+- `session.isIdle` 为 true，没有正在运行的 bash 命令，runtime state 不是 `running`。
+- `activeOperations` 为 0，且 queue 重建已经结束。
+- Queue 为空，Session 的 pending message 数量为 0。
+- 没有待回答的 question，没有待处理的 approval。
+- 该 Session 没有运行中的 subagent 任务，没有待回送的分离委派结果，自身也不是运行中的子任务。
+- Handle 未处于 closing，且没有进行中的资源刷新。
+- Session JSONL 文件已经存在，或者该 Session 是仍有记录的 subagent 任务，重新打开可以恢复内容。
+- `lastUsedAt` 距当前时间超过空闲超时。
+
+默认空闲超时为 10 分钟（`DEFAULT_SESSION_IDLE_TIMEOUT_MS`）。环境变量 `PI_ARK_SESSION_IDLE_TIMEOUT_MS` 以毫秒覆盖该值，Server 启动时读取一次；无效值回退到默认值。
+
+释放使用与 delete、Workspace close 和进程退出相同的 `teardownHandle()`。该序列依次标记 closing、等待资源刷新、清空 queue、取消待回送的分离委派结果、执行调用方的清理、中止未结束的 Agent run、释放 subscription、发送 `session_shutdown`（MCP 扩展据此关闭连接，stdio transport 随后终止 server 的进程组）、调用 `session.dispose()`、关闭 clients、从 handle registry 删除，并清除按 Session ID 保存的 preset 与 cache retention 覆盖值。
+
+每次释放输出结构化日志 `[session-eviction]`，内容包含 Workspace ID、Session ID、空闲时长 `idleMs` 和释放的 MCP server client 数量 `processes`。`processes` 按 Session 已注册的 MCP server 统计，每个 stdio server 对应一个子进程组。
+
+释放期间到达的 `getOrOpen` 等待该次 teardown 完成后从磁盘打开 Session。Teardown 只在 registry 中仍是同一个 handle 对象时删除 map entry，因此释放后立即重新打开会得到新的、可正常使用的 handle。
 
 ### Session 创建与恢复
 
@@ -478,7 +503,7 @@ Snapshot 根据活动 leaf 暴露 rollback state。Web 将 user text 放回 comp
 
 ### Delete 与 shutdown
 
-Delete 会清空 queue、中止运行中的 Agent、释放 subscription 和 runtime、关闭 clients，并删除 JSONL、Session attachment directory 和 metadata。删除入口先取消该 Session 待回送的分离委派结果，并把相关委派记录标记为已删除。
+Delete 会清空 queue、中止运行中的 Agent、释放 subscription 和 runtime、关闭 clients，并删除 JSONL、Session attachment directory 和 metadata。删除入口先取消该 Session 待回送的分离委派结果，并把相关委派记录标记为已删除。delete、Workspace close、进程退出和空闲回收使用同一个 `teardownHandle()` 序列，见[空闲 Session 回收](#空闲-session-回收)。
 
 Server shutdown 会依次清空所有 queue、中止 active Agent、释放 runtime 并关闭 WebSocket clients。
 

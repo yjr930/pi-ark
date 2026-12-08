@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,9 @@ process.env.PI_ARK_HOME = arkHome;
 process.env.PI_ARK_AGENT_DIR = agentDir;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
+const playwrightCli = join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp")), "cli.js");
+const expectedNode = process.env.PI_ARK_NODE_PATH || process.execPath;
+
 try {
   const { McpService, encodingForCodePage, playwrightBrowsersDirectory, processLaunchPlan } = await import("../apps/server/src/mcp.ts");
   await mkdir(agentDir, { recursive: true });
@@ -28,8 +32,9 @@ try {
   assert.ok(playwrightConfig, "ensureConfig must write the default playwright entry");
   assert.equal(playwrightConfig.enabled, false);
   assert.equal(playwrightConfig.exposure, "codemode");
-  assert.equal(playwrightConfig.command, "npx");
-  assert.deepEqual(playwrightConfig.args, ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"]);
+  assert.equal(playwrightConfig.command, expectedNode, "the default playwright entry must launch through the node executable");
+  assert.deepEqual(playwrightConfig.args, [playwrightCli, "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"]);
+  assert.equal(playwrightConfig.description, "Browser automation for web pages");
 
   const exaConfig = config.mcpServers.exa;
   assert.ok(exaConfig, "ensureConfig must write the default exa entry");
@@ -65,20 +70,76 @@ try {
 
   await service.setAdvanced("playwright", false);
   const basic = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
-  assert.deepEqual(basic.mcpServers.playwright.args, ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless"]);
+  assert.deepEqual(basic.mcpServers.playwright.args, [playwrightCli, "--browser=chromium", "--headless"]);
   const basicListed = await service.list(workspace);
   assert.equal(basicListed.servers.find((server) => server.name === "playwright")?.advanced, false);
   await service.setAdvanced("playwright", true);
   const advanced = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
-  assert.deepEqual(advanced.mcpServers.playwright.args, ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"]);
+  assert.deepEqual(advanced.mcpServers.playwright.args, [playwrightCli, "--browser=chromium", "--headless", "--caps=config,network,storage,devtools,vision"]);
 
-  const legacy = { mcpServers: { playwright: { command: "npx", args: ["@playwright/mcp@0.0.85"], enabled: false } } };
-  await (await import("node:fs/promises")).writeFile(configPath, JSON.stringify(legacy));
+  const operatorEntry = {
+    command: "npx",
+    args: ["@playwright/mcp@0.0.85", "--isolated", "--caps=config,network,storage,devtools,vision"],
+    enabled: true,
+    exposure: "direct",
+    description: "Operator playwright entry",
+    timeout: 1234,
+    env: { PLAYWRIGHT_BROWSERS_PATH: "/srv/browsers" },
+  };
+  await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: operatorEntry } }));
   const migrated = new McpService();
   await migrated.ensureConfig();
   const migratedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
-  assert.deepEqual(migratedConfig.mcpServers.playwright.args, ["@playwright/mcp@0.0.85", "--browser=chromium", "--headless"]);
+  const migratedPlaywright = migratedConfig.mcpServers.playwright;
+  assert.equal(migratedPlaywright.command, expectedNode, "a legacy npx entry must launch through the node executable");
+  assert.deepEqual(migratedPlaywright.args, [playwrightCli, "--isolated", "--caps=config,network,storage,devtools,vision"], "the migration must keep operator flags and the capability flag");
+  assert.equal(migratedPlaywright.enabled, true, "the migration must keep the enabled switch");
+  assert.equal(migratedPlaywright.exposure, "direct", "the migration must keep the exposure");
+  assert.equal(migratedPlaywright.description, "Operator playwright entry", "the migration must keep the description");
+  assert.equal(migratedPlaywright.timeout, 1234, "the migration must keep the timeout");
+  assert.deepEqual(migratedPlaywright.env, { PLAYWRIGHT_BROWSERS_PATH: "/srv/browsers" }, "the migration must keep the environment");
   assert.ok(migratedConfig.mcpServers.exa, "ensureConfig must add the exa entry to an existing config");
+
+  const migratedStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  const repeatedStat = await stat(configPath, { bigint: true });
+  assert.equal(repeatedStat.mtimeNs, migratedStat.mtimeNs, "a second ensureConfig must not write the migrated configuration");
+
+  const legacyDefaults = { mcpServers: { playwright: { command: "npx", args: ["@playwright/mcp@0.0.85"], enabled: false }, exa: migratedConfig.mcpServers.exa } };
+  await writeFile(configPath, JSON.stringify(legacyDefaults));
+  await new McpService().ensureConfig();
+  const defaultsConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(defaultsConfig.mcpServers.playwright.args, [playwrightCli, "--browser=chromium", "--headless"], "the migration must add the default browser arguments in the same pass");
+  const defaultsStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, defaultsStat.mtimeNs, "the migrated default arguments must stay stable on a second start");
+
+  const alreadyMigrated = {
+    mcpServers: {
+      playwright: { command: expectedNode, args: [playwrightCli, "--browser=chromium", "--headless"], enabled: true, exposure: "direct", description: "Operator playwright entry" },
+      exa: migratedConfig.mcpServers.exa,
+    },
+  };
+  await writeFile(configPath, JSON.stringify(alreadyMigrated));
+  const unchangedStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  const unchangedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(unchangedConfig.mcpServers.playwright, alreadyMigrated.mcpServers.playwright, "an entry that already launches the cli through node must stay unchanged");
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, unchangedStat.mtimeNs, "an unchanged configuration must not be rewritten");
+
+  const customEntry = { command: "/opt/custom/playwright-mcp", args: ["--headless", "--isolated"], enabled: false, description: "Custom launcher" };
+  await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: customEntry, exa: migratedConfig.mcpServers.exa } }));
+  const customStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  const customConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(customConfig.mcpServers.playwright, customEntry, "an operator command must stay unchanged");
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, customStat.mtimeNs, "a custom command must not cause a write");
+
+  const otherPackage = { command: "npx", args: ["@playwright/mcp@0.0.84", "--headless"], enabled: false };
+  await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: otherPackage, exa: migratedConfig.mcpServers.exa } }));
+  await new McpService().ensureConfig();
+  const otherPackageConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(otherPackageConfig.mcpServers.playwright, otherPackage, "a different package string must stay unchanged");
 
   const legacyExa = {
     mcpServers: {
@@ -91,7 +152,7 @@ try {
       },
     },
   };
-  await (await import("node:fs/promises")).writeFile(configPath, JSON.stringify(legacyExa));
+  await writeFile(configPath, JSON.stringify(legacyExa));
   const upgraded = new McpService();
   await upgraded.ensureConfig();
   const upgradedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
@@ -103,7 +164,7 @@ try {
 
   const staleExa = JSON.parse(JSON.stringify(upgradedConfig)) as { mcpServers: Record<string, Record<string, unknown>> };
   staleExa.mcpServers.exa.args = [join(directory, "releases/0.0.1/apps/server/dist/agent-tools/exa-proxy.js")];
-  await (await import("node:fs/promises")).writeFile(configPath, JSON.stringify(staleExa));
+  await writeFile(configPath, JSON.stringify(staleExa));
   const repointed = new McpService();
   await repointed.ensureConfig();
   const repointedConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
