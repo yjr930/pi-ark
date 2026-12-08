@@ -127,6 +127,64 @@ try {
   assert.deepEqual(unchangedConfig.mcpServers.playwright, alreadyMigrated.mcpServers.playwright, "an entry that already launches the cli through node must stay unchanged");
   assert.equal((await stat(configPath, { bigint: true })).mtimeNs, unchangedStat.mtimeNs, "an unchanged configuration must not be rewritten");
 
+  const previousReleaseCli = join(directory, "releases", "0.1.19", "node_modules", "@playwright", "mcp", "cli.js");
+  const previousRelease = {
+    mcpServers: {
+      playwright: {
+        command: expectedNode,
+        args: [previousReleaseCli, "--isolated", "--caps=config,network,storage,devtools,vision"],
+        enabled: true,
+        exposure: "direct",
+        description: "Operator playwright entry",
+        timeout: 4321,
+        env: { PLAYWRIGHT_BROWSERS_PATH: "/srv/browsers" },
+      },
+      exa: migratedConfig.mcpServers.exa,
+    },
+  };
+  await writeFile(configPath, JSON.stringify(previousRelease));
+  await new McpService().ensureConfig();
+  const previousConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  const previousPlaywright = previousConfig.mcpServers.playwright;
+  assert.equal(previousPlaywright.command, expectedNode, "a repointed entry must keep launching through the node executable");
+  assert.deepEqual(previousPlaywright.args, [playwrightCli, "--isolated", "--caps=config,network,storage,devtools,vision"], "the repoint must keep every other argument");
+  assert.equal(previousPlaywright.enabled, true, "the repoint must keep the enabled switch");
+  assert.equal(previousPlaywright.exposure, "direct", "the repoint must keep the exposure");
+  assert.equal(previousPlaywright.description, "Operator playwright entry", "the repoint must keep the description");
+  assert.equal(previousPlaywright.timeout, 4321, "the repoint must keep the timeout");
+  assert.deepEqual(previousPlaywright.env, { PLAYWRIGHT_BROWSERS_PATH: "/srv/browsers" }, "the repoint must keep the environment");
+  assert.deepEqual(Object.keys(previousPlaywright).sort(), Object.keys(previousRelease.mcpServers.playwright).sort(), "the repoint must keep every field of the entry");
+  const previousStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, previousStat.mtimeNs, "the repointed entry must stay stable on a second start");
+
+  const previousReleaseDefaults = {
+    mcpServers: {
+      playwright: { command: expectedNode, args: [previousReleaseCli], enabled: false },
+      exa: migratedConfig.mcpServers.exa,
+    },
+  };
+  await writeFile(configPath, JSON.stringify(previousReleaseDefaults));
+  await new McpService().ensureConfig();
+  const previousDefaultsConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(previousDefaultsConfig.mcpServers.playwright.args, [playwrightCli, "--browser=chromium", "--headless"], "the repoint and the default browser arguments land in the same pass");
+
+  const currentReleaseEntry = { command: expectedNode, args: [playwrightCli, "--isolated"], enabled: true, description: "Current release" };
+  await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: currentReleaseEntry, exa: migratedConfig.mcpServers.exa } }));
+  const currentReleaseStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  const currentReleaseConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(currentReleaseConfig.mcpServers.playwright, currentReleaseEntry, "a stored cli path that equals the running install must stay unchanged");
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, currentReleaseStat.mtimeNs, "a current cli path must not cause a write");
+
+  const customCliEntry = { command: "/opt/custom/playwright-mcp", args: [previousReleaseCli], enabled: false, description: "Custom launcher" };
+  await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: customCliEntry, exa: migratedConfig.mcpServers.exa } }));
+  const customCliStat = await stat(configPath, { bigint: true });
+  await new McpService().ensureConfig();
+  const customCliConfig = JSON.parse(await readFile(configPath, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> };
+  assert.deepEqual(customCliConfig.mcpServers.playwright, customCliEntry, "a custom command must stay untouched even when args[0] is a cli path");
+  assert.equal((await stat(configPath, { bigint: true })).mtimeNs, customCliStat.mtimeNs, "a custom command with a cli argument must not cause a write");
+
   const customEntry = { command: "/opt/custom/playwright-mcp", args: ["--headless", "--isolated"], enabled: false, description: "Custom launcher" };
   await writeFile(configPath, JSON.stringify({ mcpServers: { playwright: customEntry, exa: migratedConfig.mcpServers.exa } }));
   const customStat = await stat(configPath, { bigint: true });

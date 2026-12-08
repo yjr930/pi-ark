@@ -154,8 +154,32 @@ function isShippedPlaywrightLauncher(value: unknown): boolean {
   return value === PLAYWRIGHT_MCP_PACKAGE || (typeof value === "string" && PLAYWRIGHT_CLI_PATTERN.test(value));
 }
 
-// An entry that launches the packaged server directly can still carry only the launcher and the optional
-// capability flag. Such an entry receives the default browser arguments.
+const NODE_COMMAND_PATTERN = /(^|[\\/])node(\.exe)?$/i;
+
+// The shipped node launcher names this node executable; an operator can also keep an equivalent node binary.
+function isNodeCommand(command: string): boolean {
+  return command === nodeExecutable() || NODE_COMMAND_PATTERN.test(command);
+}
+
+// The cli path carries the installed release version, so a new release has to repoint an entry written by the
+// previous one. A launcher with a custom command keeps its own command and arguments.
+function repointPlaywrightCli(entry: Record<string, unknown>): Record<string, unknown> | undefined {
+  const command = entry.command;
+  if (typeof command !== "string" || !isNodeCommand(command)) return undefined;
+  const args = entry.args;
+  if (!Array.isArray(args) || typeof args[0] !== "string" || !PLAYWRIGHT_CLI_PATTERN.test(args[0])) return undefined;
+  let expected: string;
+  try {
+    expected = playwrightCliPath();
+  } catch {
+    return undefined;
+  }
+  if (command === nodeExecutable() && args[0] === expected) return undefined;
+  return { ...entry, command: nodeExecutable(), args: [expected, ...args.slice(1)] };
+}
+
+// An entry that launches the packaged server directly through node can still carry only the launcher and the
+// optional capability flag. Such an entry receives the default browser arguments.
 function upgradePlaywrightEntry(entry: Record<string, unknown>): Record<string, unknown> | undefined {
   let next = entry;
   if (isLegacyPlaywrightEntry(entry)) {
@@ -165,9 +189,10 @@ function upgradePlaywrightEntry(entry: Record<string, unknown>): Record<string, 
       next = { ...entry, command: launch.command, args: [...launch.args, ...args.slice(1)] };
     }
   }
+  next = repointPlaywrightCli(next) ?? next;
   const args = Array.isArray(next.args) ? next.args.filter((arg): arg is string => typeof arg === "string") : [];
   const launcher = args[0];
-  const keepsDefaultArgs = isShippedPlaywrightLauncher(launcher) && args.every((arg) => arg === launcher || arg === ADVANCED_CAPABILITIES);
+  const keepsDefaultArgs = typeof next.command === "string" && isNodeCommand(next.command) && isShippedPlaywrightLauncher(launcher) && args.every((arg) => arg === launcher || arg === ADVANCED_CAPABILITIES);
   if (keepsDefaultArgs) {
     const rewritten = [launcher, ...PLAYWRIGHT_BROWSER_ARGS, ...(args.includes(ADVANCED_CAPABILITIES) ? [ADVANCED_CAPABILITIES] : [])];
     if (JSON.stringify(rewritten) !== JSON.stringify(args)) next = { ...next, args: rewritten };

@@ -263,7 +263,8 @@ MCP server 的定义与启用状态主要写在 `PI_ARK_AGENT_DIR/mcp.json`，pi
 - `playwright` 固定版本 `0.0.85`，默认 `enabled: false`，用户首次启用时进入浏览器运行时检查。
 - 早期版本写入的 `playwright` 条目以 `npx @playwright/mcp@0.0.85` 启动。`ensureConfig()` 在 Server 启动时把这种条目迁移为 node 启动，并保留原有的 `enabled`、`exposure`、`description`、额外参数与其他字段。
 - 迁移只处理 `command` 为 `npx` 或 `npm`、且 `args[0]` 等于 `@playwright/mcp@0.0.85` 的条目；其他 `command` 或包版本的条目保持原样。
-- `playwright` 的 `args` 只含启动项与可选的 `--caps` 时，`ensureConfig()` 补上 `--browser=chromium` 与 `--headless`；迁移与参数补齐在同一次调用内完成，后续启动不再因该条目写文件。
+- 安装目录包含发布版本号，因此升级到新版本后，`ensureConfig()` 把 `command` 为 node、且 `args[0]` 指向其他发布目录 `cli.js` 的 `playwright` 条目改为指向当前安装目录的 `cli.js`，`command` 取当前的 node 可执行文件，其余参数与其他字段保持不变。
+- `playwright` 条目以 node 启动、且 `args` 只含启动项与可选的 `--caps` 时，`ensureConfig()` 补上 `--browser=chromium` 与 `--headless`；迁移与参数补齐在同一次调用内完成，后续启动不再因该条目写文件。
 - `exa` 是 Pi-Ark 自带的本地 stdio server，默认 `enabled: true`，不需要密钥与额外运行时；`command` 取 `PI_ARK_NODE_PATH`，没有该变量时取服务进程的可执行文件。
 - 早期版本写入的 `exa` 条目是直连 `https://mcp.exa.ai/mcp` 的远程形式。`ensureConfig()` 遇到这种条目（`url` 指向 `mcp.exa.ai` 且 `description` 仍是出厂文本）时把它换成排队代理，保留 `enabled`、`exposure`、`toolExposure`、`timeout` 与 `env`；其他自定义条目保持原样。
 - `exposure` 默认 `codemode`，模型通过脚本调用工具，工具声明不常驻请求。
