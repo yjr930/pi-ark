@@ -280,6 +280,8 @@ Session 正在运行时，新 message 默认进入 Follow-up queue。Web 在提�
 
 Rollback 按钮显示在当前分支最后一条可回退的 user message 上。正常完成的 AI response 使用最后一条完成的 assistant output 作为 rollback target；settled 且显示 Response interrupted 的 response 使用该 turn 最后的 assistant/tool message 作为 fallback target，因此对应 User message 也可以 Rollback。确认后，Pi-Ark 将当前分支移动到该 user turn 之前，将 user message 文本放回 composer，并显示 Restore message。
 
+当前页面确认 Rollback 后，Web 用 user message 文本替换 composer 的当前内容。其他 client 触发的 rollback 通过 snapshot 应用 draft：composer 为空时填入，composer 已经保存同一份 draft 时保留该文本，已有其他文字时保留这些文字。同一个 rollback marker 的 draft 填入一次；发送替代 message 后，仍携带该 marker 的权威 snapshot 保持 composer 的当前内容。Server 拒绝替代 prompt 且 marker 仍然有效时，发送的文本在 composer 为空时返回 composer，Restore message 随仍携带该 marker 的权威 snapshot 恢复显示；发送成功后 composer 保持为空，Restore message 随 marker 失效而消失。
+
 Rollback 只改变 conversation branch，不修改 Workspace 文件。用户可以恢复原分支，也可以编辑 composer 后发送替代 message；发送新 message 后，Restore message 消失。存在待送达的委派结果时，Rollback 与 Restore 返回等待提示。
 
 ### Session information

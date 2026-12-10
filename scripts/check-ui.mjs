@@ -1228,7 +1228,8 @@ try {
   assert.equal(new URL(page.url()).searchParams.get("page"), "files");
   const persistedFileBrowser = await page.locator(".file-browser").boundingBox();
   assert.ok(persistedFileBrowser && Math.abs(persistedFileBrowser.width - savedFileBrowserWidth) <= 1);
-  await page.locator(".session-list-item.active").waitFor();
+  await page.locator(".session-list-item").first().waitFor();
+  assert.equal(await page.locator(".session-list-item.active").count(), 0);
   await page.locator(".sidebar-navigation").getByRole("button", { name: "Agent" }).click();
   await page.waitForFunction(() => new URL(window.location.href).searchParams.get("page") === "agent");
   await page.locator(".composer .composer-model .ark-select").waitFor();
@@ -1516,6 +1517,59 @@ try {
   await page.getByText("Final browser answer", { exact: true }).waitFor();
   assert.equal(await page.locator(".composer textarea").inputValue(), "");
   assert.equal(await page.getByRole("button", { name: "Restore message", exact: true }).count(), 0);
+  const rollbackComposerPage = await context.newPage();
+  try {
+    let rollbackSocket;
+    let heldRollbackPrompt = null;
+    let rollbackMarkerSnapshot = null;
+    await rollbackComposerPage.routeWebSocket(/\/ws\/agent\//, (webSocket) => {
+      rollbackSocket = webSocket;
+      const server = webSocket.connectToServer();
+      webSocket.onMessage((message) => {
+        let command;
+        try { command = JSON.parse(String(message)); } catch { server.send(message); return; }
+        // Hold the replacement prompt so the Server keeps the rollback marker; the stale snapshot is delivered explicitly below.
+        if (command.type === "prompt") { heldRollbackPrompt = message; return; }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        let payload;
+        try { payload = JSON.parse(String(message)); } catch { webSocket.send(message); return; }
+        if (payload.type === "snapshot" && payload.session.rollback) rollbackMarkerSnapshot = message;
+        webSocket.send(message);
+      });
+    });
+    await rollbackComposerPage.goto(page.url());
+    const rollbackComposer = rollbackComposerPage.locator(".composer textarea");
+    await rollbackComposerPage.getByText("Final browser answer", { exact: true }).waitFor();
+    await rollbackComposerPage.getByRole("button", { name: "Roll back latest message" }).click();
+    await rollbackComposerPage.getByRole("dialog", { name: "Roll back latest message?" }).getByRole("button", { name: "Roll back conversation", exact: true }).click();
+    const rollbackComposerRestore = rollbackComposerPage.getByRole("button", { name: "Restore message", exact: true });
+    await rollbackComposerRestore.waitFor();
+    assert.equal(await rollbackComposer.inputValue(), "Browser folding check");
+    assert.ok(rollbackMarkerSnapshot, "Rollback must publish a snapshot with the marker");
+    await page.getByRole("button", { name: "Restore message", exact: true }).waitFor();
+    await rollbackComposer.fill("Edited rollback draft");
+    await rollbackComposer.press("Enter");
+    await rollbackComposerPage.waitForFunction(() => document.querySelector(".composer textarea")?.value === "");
+    for (let attempt = 0; attempt < 100 && !heldRollbackPrompt; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(heldRollbackPrompt, "The rollback replacement prompt must not reach the Server");
+    rollbackSocket.send(rollbackMarkerSnapshot);
+    await rollbackComposerPage.waitForTimeout(200);
+    assert.equal(await rollbackComposer.inputValue(), "");
+    assert.equal(await rollbackComposerRestore.count(), 1);
+    rollbackSocket.send(JSON.stringify({ type: "error", message: "Provider is not configured" }));
+    await rollbackComposerPage.waitForFunction(() => document.querySelector(".composer textarea")?.value === "Edited rollback draft");
+    rollbackSocket.send(rollbackMarkerSnapshot);
+    await rollbackComposerPage.waitForTimeout(200);
+    assert.equal(await rollbackComposer.inputValue(), "Edited rollback draft");
+    assert.equal(await rollbackComposerRestore.count(), 1);
+    await rollbackComposerRestore.click();
+    await rollbackComposerRestore.waitFor({ state: "detached" });
+    assert.equal(await rollbackComposer.inputValue(), "");
+    await page.getByRole("button", { name: "Restore message", exact: true }).waitFor({ state: "detached" });
+    await page.locator(".composer textarea").fill("");
+  } finally { await rollbackComposerPage.close(); }
   await page.getByTitle("Session information").click();
   await page.locator(".session-info-panel").getByText("Input total", { exact: true }).waitFor();
   const overlayLayers = await page.evaluate(() => ({ header: Number(getComputedStyle(document.querySelector(".chat-header")).zIndex), composer: Number(getComputedStyle(document.querySelector(".composer")).zIndex), panelBackground: getComputedStyle(document.querySelector(".session-info-panel")).backgroundColor }));
@@ -1524,7 +1578,7 @@ try {
   await page.locator(".session-info-panel").getByText("Output total", { exact: true }).waitFor();
   assert.equal(await page.locator(".session-info-panel").getByText("Workspace", { exact: true }).count(), 0);
   assert.equal(await page.locator(".session-info-panel").getByText("Tool calls", { exact: true }).count(), 0);
-  const modelTrigger = await page.getByLabel("Session model").boundingBox();
+  const modelTrigger = await page.getByLabel("Session model", { exact: true }).boundingBox();
   const thinkingTrigger = await page.getByLabel("Session thinking level").boundingBox();
   assert.ok(modelTrigger && modelTrigger.width < 240);
   assert.ok(thinkingTrigger && thinkingTrigger.width < 120);

@@ -55,7 +55,9 @@ export function applyAssistantUpdate(message: AgentMessage, update: AssistantUpd
 /**
  * Applies an authoritative snapshot to the current view. When the snapshot only carries the
  * messages after `messageSliceOffset`, keep the messages before that offset and replace the tail.
- * The in-progress assistant message is kept when the snapshot does not contain it.
+ * A snapshot whose slice is the new total trims the trailing messages, which is how a rollback
+ * removes the abandoned turn. The in-progress assistant message is kept when the snapshot does not
+ * contain it, and dropped when the snapshot shrinks the projection.
  */
 export function mergeAgentSnapshot(current: AgentSnapshot | undefined, next: AgentSnapshot, streaming?: AgentMessage): AgentSnapshot {
   const containsStreaming = (messages: AgentMessage[]) => Boolean(streaming && messages.some((message) => message.role === streaming.role && message.timestamp === streaming.timestamp));
@@ -64,6 +66,7 @@ export function mergeAgentSnapshot(current: AgentSnapshot | undefined, next: Age
   if (!current || current.id !== next.id || slice === undefined) return { ...next, messages: withStreaming(next.messages) };
   const offset = current.messageNumberOffset;
   if (!Number.isInteger(slice) || slice < offset || slice > offset + current.messages.length) return { ...next, messages: withStreaming(next.messages) };
-  const messages = withStreaming([...current.messages.slice(0, slice - offset), ...next.messages]);
-  return { ...next, messageNumberOffset: offset, messageSliceOffset: undefined, messages };
+  const messages = [...current.messages.slice(0, slice - offset), ...next.messages];
+  const shrinks = next.totalDisplayMessages < current.totalDisplayMessages;
+  return { ...next, messageNumberOffset: offset, messageSliceOffset: undefined, messages: shrinks ? messages : withStreaming(messages) };
 }

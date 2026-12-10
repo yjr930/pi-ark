@@ -94,6 +94,8 @@ interface AgentHandle {
   /** When Pi-Ark last used this Session; the idle sweep compares it with the idle timeout. */
   lastUsedAt: number;
   displayMessages?: ReturnType<typeof buildSessionDisplayMessages>;
+  /** Question groups derived from `displayMessages`; cleared together with it. */
+  displayQuestions?: ReturnType<typeof deriveQuestionGroups>;
   runtimeState: SessionRuntimeState;
   runtimeId: string;
   statusRevision: number;
@@ -540,14 +542,19 @@ export class AgentService {
     if (latestUserEntry.parentId) {
       const result = await handle.session.navigateTree(latestUserEntry.parentId, { summarize: false });
       if (result.cancelled) throw Object.assign(new Error("Rollback was cancelled"), { statusCode: 409 });
-    } else manager.resetLeaf();
-    manager.appendCustomEntry("pi-ark.rollback", { targetId: latestAssistantId, restoreEntryId, draft: userMessageText(latestUserEntry.message) } satisfies RollbackMarkerData);
-    handle.session.refreshContext();
-    handle.displayMessages = undefined;
-    this.restoreBackgroundQuestions(handle);
-    const rollback = this.rollbackState(handle)!;
-    this.sendSnapshot(handle, undefined, undefined, { full: true });
-    return rollback;
+    } else {
+      manager.resetLeaf();
+      // navigateTree() refreshes the finalized context itself; resetLeaf() does not.
+      handle.session.refreshContext();
+    }
+    const data: RollbackMarkerData = { targetId: latestAssistantId, restoreEntryId, draft: userMessageText(latestUserEntry.message) };
+    const markerId = manager.appendCustomEntry("pi-ark.rollback", data satisfies RollbackMarkerData);
+    this.invalidateDisplay(handle);
+    const messages = this.snapshotMessages(handle);
+    this.restoreBackgroundQuestions(handle, this.snapshotQuestions(handle, messages));
+    // A rollback patch suits stream=2 clients; legacy and branch clients get the whole window.
+    this.sendSnapshot(handle, undefined, messages, { full: false, trim: true });
+    return { id: markerId, ...data };
   }
 
   async restoreRollback(workspace: WorkspaceDefinition, sessionId: string): Promise<void> {
@@ -560,10 +567,11 @@ export class AgentService {
       const result = await handle.session.navigateTree(rollback.restoreEntryId, { summarize: false });
       if (result.cancelled) throw Object.assign(new Error("Restore was cancelled"), { statusCode: 409 });
       handle.session.sessionManager.appendCustomEntry("pi-ark.rollback-restored", { rollbackId: rollback.id });
-      handle.session.refreshContext();
-      handle.displayMessages = undefined;
-      this.restoreBackgroundQuestions(handle);
-      this.sendSnapshot(handle, undefined, undefined, { full: true });
+      this.invalidateDisplay(handle);
+      const messages = this.snapshotMessages(handle);
+      this.restoreBackgroundQuestions(handle, this.snapshotQuestions(handle, messages));
+      // A restore patch suits stream=2 clients; legacy and branch clients get the whole window.
+      this.sendSnapshot(handle, undefined, messages, { full: false });
     });
   }
 
@@ -917,10 +925,10 @@ export class AgentService {
   }
 
   /** Rebuild open background questions from stored messages and user settlements. */
-  private restoreBackgroundQuestions(handle: AgentHandle): void {
+  private restoreBackgroundQuestions(handle: AgentHandle, groups?: ReturnType<typeof deriveQuestionGroups>): void {
     const settled = settledQuestionIds(handle.session.sessionManager.getBranch());
     const restored = new Map<string, PendingQuestion>();
-    for (const group of deriveQuestionGroups(buildSessionDisplayMessages(handle.session.sessionManager))) {
+    for (const group of groups ?? deriveQuestionGroups(buildSessionDisplayMessages(handle.session.sessionManager))) {
       if (group.mode !== "background" || group.status !== "pending" || !group.token || settled.has(group.toolCallId)) continue;
       const existing = handle.pendingQuestions.get(group.toolCallId);
       restored.set(group.toolCallId, existing ?? { toolCallId: group.toolCallId, mode: "background", token: group.token, questions: group.questions });
@@ -1043,7 +1051,7 @@ export class AgentService {
       await replacement.session.bindExtensions({});
       if (replacement.modelFallbackMessage) this.broadcast(handle, { type: "notice", message: replacement.modelFallbackMessage });
     } finally {
-      handle.displayMessages = undefined;
+      this.invalidateDisplay(handle);
       this.restoreBackgroundQuestions(handle);
       this.sendSnapshot(handle, undefined, undefined, { full: true });
     }
@@ -1291,6 +1299,7 @@ export class AgentService {
       handle.pendingError = undefined;
     }
     handle.displayMessages = undefined;
+    handle.displayQuestions = undefined;
     if (event.type === "message_update") handle.streamingMessage = event.message;
     if (event.type === "message_end" || event.type === "agent_settled") handle.streamingMessage = undefined;
     if (event.type === "message_update") {
@@ -1401,7 +1410,7 @@ export class AgentService {
       const entry = [...manager.getBranch()].reverse().find((item) => item.type === "message" && item.message === message);
       if (!entry) return;
       manager.appendCustomEntry(STEERING_MESSAGE_TYPE, { entryId: entry.id });
-      handle.displayMessages = undefined;
+      this.invalidateDisplay(handle);
       this.scheduleSnapshot(handle);
     });
   }
@@ -1457,8 +1466,8 @@ export class AgentService {
     return leaf?.type === "custom" && leaf.customType === "pi-ark.rollback" && isRollbackMarkerData(leaf.data) ? { id: leaf.id, ...leaf.data } : undefined;
   }
 
-  private rollbackEntryId(handle: AgentHandle): string | undefined {
-    if (!handle.session.isIdle || handle.session.pendingMessageCount > 0 || this.rollbackState(handle)) return undefined;
+  private rollbackEntryId(handle: AgentHandle, state = this.rollbackState(handle)): string | undefined {
+    if (state || !handle.session.isIdle || handle.session.pendingMessageCount > 0) return undefined;
     const manager = handle.session.sessionManager;
     const branch = manager.getBranch();
     let latestUserIndex = -1;
@@ -1468,17 +1477,47 @@ export class AgentService {
   }
 
   private snapshotMessages(handle: AgentHandle) {
-    handle.displayMessages ||= buildSessionDisplayMessages(handle.session.sessionManager, (provider, model) => this.settings.getModelContextWindow(provider, model));
+    if (!handle.displayMessages) {
+      handle.displayMessages = buildSessionDisplayMessages(handle.session.sessionManager, (provider, model) => this.settings.getModelContextWindow(provider, model));
+      handle.displayQuestions = undefined;
+    }
     return handle.displayMessages;
   }
 
-  private snapshotPayload(handle: AgentHandle, messages: ReturnType<typeof buildSessionDisplayMessages>, client: AgentClientState, full: boolean) {
+  /** Question groups of one display projection; only the cached projection keeps them cached. */
+  private snapshotQuestions(handle: AgentHandle, messages: ReturnType<typeof buildSessionDisplayMessages>) {
+    if (handle.displayMessages !== messages) return deriveQuestionGroups(messages);
+    handle.displayQuestions ||= deriveQuestionGroups(messages);
+    return handle.displayQuestions;
+  }
+
+  /** Drops the cached display projection and everything derived from it. */
+  private invalidateDisplay(handle: AgentHandle): void {
+    handle.displayMessages = undefined;
+    handle.displayQuestions = undefined;
+  }
+
+  private snapshotPayload(handle: AgentHandle, messages: ReturnType<typeof buildSessionDisplayMessages>, client: AgentClientState, full: boolean, trimAllowed: boolean) {
+    // A window that starts past the projection end moves back to a page boundary, also when a rollback
+    // left fewer messages than the client window start.
     let windowStart = Math.max(0, client.start);
-    if (windowStart >= messages.length && messages.length > 0) windowStart = previousDisplayPageStart(messages);
-    const incremental = !full && client.stream === 2 && windowStart === client.start && client.delivered !== undefined && client.delivered >= windowStart && client.delivered <= messages.length;
-    const sliceStart = incremental ? client.delivered! : windowStart;
+    if (windowStart > 0 && windowStart >= messages.length) windowStart = previousDisplayPageStart(messages);
+    const delivered = client.delivered;
+    const incremental = !full && client.stream === 2 && windowStart === client.start && delivered !== undefined && delivered >= windowStart;
+    // Rollback truncates the projection. An incremental snapshot whose slice is the new total tells
+    // the Web to keep the messages before it and drop the rest, so a rollback stays a small patch.
+    // Only a rollback may shrink the tail; any other shrinking projection has to send a full window.
+    const trim = trimAllowed && incremental && delivered! > messages.length && messages.length >= windowStart;
+    const append = incremental && delivered! <= messages.length;
+    const incrementalSlice = append ? delivered! : trim ? messages.length : undefined;
+    const sliceStart = incrementalSlice ?? windowStart;
     client.start = windowStart;
     client.delivered = messages.length;
+    const blockingQuestions = this.snapshotQuestions(handle, messages).filter((group) => group.mode === "blocking");
+    const stats = handle.session.getSessionStats();
+    const rollbackSupported = !client.leafEntryId && !this.subagents.store.state(handle.workspace, handle.session.sessionId).managed;
+    const rollback = rollbackSupported ? this.rollbackState(handle) : undefined;
+    const rollbackEntryId = rollbackSupported ? this.rollbackEntryId(handle, rollback) : undefined;
     return {
       type: "snapshot",
       session: {
@@ -1486,7 +1525,7 @@ export class AgentService {
         name: handle.session.sessionName,
         messages: messages.slice(sliceStart),
         messageNumberOffset: windowStart,
-        messageSliceOffset: incremental ? sliceStart : undefined,
+        messageSliceOffset: incrementalSlice,
         totalDisplayMessages: messages.length,
         targetMessageId: client.targetMessageId,
         hasEarlierMessages: windowStart > 0,
@@ -1501,30 +1540,36 @@ export class AgentService {
         modelPresetId: this.sessionPresets.get(handle.session.sessionId) ?? null,
         queue: handle.queue.map(({ id, mode, text }) => ({ id, mode, text })),
         activity: client.leafEntryId || !handle.activity ? undefined : { ...handle.activity },
-        questions: deriveQuestionGroups(messages).filter((group) => group.mode === "blocking"),
+        questions: blockingQuestions,
         backgroundQuestions: client.leafEntryId ? [] : this.backgroundQuestions(handle),
         approvals: client.leafEntryId ? [] : [...handle.pendingApprovals.values()].map((pending) => pending.request),
         waitingForAnswer: client.leafEntryId ? false : this.hasBlockingQuestion(handle),
         waitingForApproval: client.leafEntryId ? false : handle.pendingApprovals.size > 0,
         queueRevision: handle.queueRevision,
-        rollbackEntryId: client.leafEntryId || this.subagents.store.state(handle.workspace, handle.session.sessionId).managed ? undefined : this.rollbackEntryId(handle),
-        rollback: client.leafEntryId ? undefined : this.rollbackState(handle),
+        rollbackEntryId,
+        rollback,
         modelSpeed: client.leafEntryId ? undefined : handle.modelSpeed.view(),
-        stats: handle.session.getSessionStats(),
+        stats,
       },
     };
   }
 
-  private sendSnapshot(handle: AgentHandle, oneClient?: WebSocket, projectedMessages?: ReturnType<typeof buildSessionDisplayMessages>, options: { full?: boolean } = {}): void {
+  /**
+   * `options.full` forces a full window: `true` for every client (reload, new connection),
+   * `false` to prefer a patch where possible while historical branch clients still receive the
+   * whole window, and omitted for the per-client defaults of a scheduled snapshot.
+   * `options.trim` lets a rollback shrink the client tail with a patch instead of a full window.
+   */
+  private sendSnapshot(handle: AgentHandle, oneClient?: WebSocket, projectedMessages?: ReturnType<typeof buildSessionDisplayMessages>, options: { full?: boolean; trim?: boolean } = {}): void {
     if (handle.clients.size > 0) this.touch(handle);
     const messages = projectedMessages || this.snapshotMessages(handle);
     const clientMessages = (state: AgentClientState) => state.leafEntryId ? buildSessionDisplayMessages(handle.session.sessionManager, undefined, state.leafEntryId) : messages;
     if (oneClient) {
       const client = handle.clients.get(oneClient);
-      if (client) send(oneClient, this.snapshotPayload(handle, clientMessages(client), client, options.full !== false));
+      if (client) send(oneClient, this.snapshotPayload(handle, clientMessages(client), client, options.full !== false, options.trim === true));
       return;
     }
-    for (const [client, state] of handle.clients) send(client, this.snapshotPayload(handle, clientMessages(state), state, options.full === true));
+    for (const [client, state] of handle.clients) send(client, this.snapshotPayload(handle, clientMessages(state), state, options.full === true || (options.full === false && Boolean(state.leafEntryId)), options.trim === true));
   }
 
   private broadcast(handle: AgentHandle, payload: unknown): void {

@@ -486,7 +486,7 @@ Send 与 Stop 始终显示为两个按钮。AI 工作时可以继续发送 Follo
 3. 原 user message 回到 composer。
 4. Composer 上方显示 Restore message。
 
-点击 Restore message 会恢复原分支。编辑并发送替代 message 后，Restore message 消失。Rollback 不修改 Workspace 中的项目文件。
+点击 Restore message 会恢复原分支。确认 Rollback 后，当前页面的 composer 内容替换为被回退的 user message。其他页面或浏览器触发的 rollback 在 composer 为空时填入该 message，composer 中已有的文字保持不变。编辑并发送成功后，composer 保持为空，Restore message 消失；Server 拒绝发送时，发送的文本回到空的 composer，Restore message 会重新显示，修改后可以重新发送。Rollback 不修改 Workspace 中的项目文件。
 
 ### Copy 与链接
 

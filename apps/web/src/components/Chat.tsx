@@ -406,7 +406,7 @@ function FeedMessage({ message, hiddenCalls, idByMessage, resultByCall, targetMe
     }
     return null;
   });
-  if (message.role === "assistant" && !hasText && contentBlocks.every((block) => block === null)) return null;
+  if (message.role === "assistant" && !hasText && contentBlocks.every((block) => block === null) && !(message.stopReason === "error" && message.errorMessage)) return null;
   if (isUser) return <article id={messageId ? `message-${messageId}` : undefined} data-message-id={messageId} data-message-role={message.role} data-entry-id={message.entryId} className={`feed-source-message feed-user message-user ${isSteering ? "steering" : ""} ${target ? "permalink-target" : ""}`}><div className="feed-user-header"><div className="feed-user-identity"><div className="feed-user-avatar"><UserRound size={16} /></div><div className="feed-user-label">{roles.user}{isSteering && <span>Steering</span>}</div></div><div className="feed-user-actions"><MessageLinkButton messageId={messageId} onCopyLink={onCopyLink} />{canRollback && rollbackTargetId && <button type="button" className="icon-tooltip" aria-label="Roll back latest message" data-tooltip="Roll back latest message" onClick={() => onRollback(rollbackTargetId)}><RotateCcw size={13} /></button>}</div></div><div className="feed-message-content">{contentBlocks}</div></article>;
   const assistantError = message.role === "assistant" && message.stopReason === "error" ? message.errorMessage || "Unknown response error" : undefined;
   const content = hasText ? <div className="feed-ai-text-body"><div className="feed-message-content">{contentBlocks}</div>{assistantError && <AssistantError message={assistantError} />}{showAssistantFooter && <FeedTextFooter message={message} messageId={messageId} infoOpen={textInfoOpen} onInfoToggle={() => onDisclosureChange(textInfoKey, !textInfoOpen)} onCopyLink={onCopyLink} onFork={onFork} />}</div> : <div className="feed-message-content">{contentBlocks}{assistantError && <AssistantError message={assistantError} />}</div>;
@@ -550,7 +550,10 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
   const infoRef = useRef<HTMLDivElement>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** Rollback marker whose draft was already applied or superseded by the user. */
   const rollbackDraftRef = useRef("");
+  /** Prompt sent while a rollback marker was active, kept to restore the text when the Server rejects it. */
+  const rollbackPromptRef = useRef<{ rollbackId: string; text: string } | null>(null);
   const scrolledPermalinkRef = useRef("");
   const sessionListedRef = useRef(sessions.some((item) => item.id === session.id));
   const changeDisclosure = useCallback<DisclosureChange>((key, open) => setDisclosures((current) => current[key] === open ? current : { ...current, [key]: open }), []);
@@ -595,7 +598,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     textarea.style.overflowY = textarea.scrollHeight > maxHeight + 1 ? "auto" : "hidden";
   }, [draft]);
   useEffect(() => {
-    setInfoOpen(false); setRenameOpen(false); setForkDialog(null); setRollbackEntryId(null); setStickyUserMessageId(undefined); setLoadingEarlierMessages(false); setQueuedEditCandidate(null); setQueueBusy(false); setPendingQueuedMessages([]); setOptimisticQueueOperations([]); setRetryNotice(null); setStatus(cachedSnapshot ? "Refreshing conversation" : "Connecting session"); rollbackDraftRef.current = ""; scrolledPermalinkRef.current = ""; followOutputRef.current = restorePosition?.followOutput ?? true; programmaticScrollRef.current = false; conversationMetricsRef.current = undefined; messageNumberOffsetRef.current = snapshot?.messageNumberOffset || 0;
+    setInfoOpen(false); setRenameOpen(false); setForkDialog(null); setRollbackEntryId(null); setStickyUserMessageId(undefined); setLoadingEarlierMessages(false); setQueuedEditCandidate(null); setQueueBusy(false); setPendingQueuedMessages([]); setOptimisticQueueOperations([]); setRetryNotice(null); setStatus(cachedSnapshot ? "Refreshing conversation" : "Connecting session"); rollbackDraftRef.current = ""; rollbackPromptRef.current = null; scrolledPermalinkRef.current = ""; followOutputRef.current = restorePosition?.followOutput ?? true; programmaticScrollRef.current = false; conversationMetricsRef.current = undefined; messageNumberOffsetRef.current = snapshot?.messageNumberOffset || 0;
     streamingRef.current = null; pendingUpdatesRef.current = []; window.clearTimeout(flushTimerRef.current); flushTimerRef.current = undefined;
     let active = true;
     let socket: WebSocket | null = null;
@@ -661,8 +664,14 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
       if (payload.type === "ping") return;
       if (payload.type === "snapshot") {
         const nextSnapshot = payload.session as AgentSnapshot;
-        if (nextSnapshot.rollback && rollbackDraftRef.current !== nextSnapshot.rollback.id) { rollbackDraftRef.current = nextSnapshot.rollback.id; setDraft(nextSnapshot.rollback.draft); window.requestAnimationFrame(() => composerTextareaRef.current?.focus()); }
-        if (!nextSnapshot.rollback) rollbackDraftRef.current = "";
+        const rollback = nextSnapshot.rollback;
+        if (rollback && rollbackDraftRef.current !== rollback.id) {
+          rollbackDraftRef.current = rollback.id;
+          // The draft fills an empty composer or refreshes its own earlier value; text the user typed stays untouched.
+          setDraft((current) => current && current !== rollback.draft ? current : rollback.draft);
+          window.requestAnimationFrame(() => composerTextareaRef.current?.focus());
+        }
+        if (!rollback) { rollbackDraftRef.current = ""; rollbackPromptRef.current = null; }
         setLoadingEarlierMessages(false);
         setQuestionBusyId(undefined);
         setPendingQueuedMessages((current) => current.filter((item) => nextSnapshot.queue.filter((queued) => queued.mode === "followUp" && queuedTextMatches(queued.text, item.matchText)).length < item.expectedMatchCount));
@@ -713,7 +722,12 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
           } else if (typeof agentEvent.kind === "string") queueStreamingUpdate(agentEvent as AssistantUpdate);
         }
       }
-      if (payload.type === "error") { setStatus(payload.message); setLoadingEarlierMessages(false); setQuestionBusyId(undefined); setPendingQueuedMessages((current) => { let pendingIndex = -1; for (let index = current.length - 1; index >= 0; index -= 1) if (current[index].status === "scheduling") { pendingIndex = index; break; } return pendingIndex < 0 ? current : current.map((item, index) => index === pendingIndex ? { ...item, status: "failed", error: payload.message } : item); }); }
+      if (payload.type === "error") {
+        setStatus(payload.message);
+        // A rejected prompt leaves the rollback marker in place; return the sent text instead of the old rollback draft.
+        const failedRollbackPrompt = rollbackPromptRef.current;
+        if (failedRollbackPrompt && rollbackDraftRef.current === failedRollbackPrompt.rollbackId) { rollbackPromptRef.current = null; setDraft((current) => current || failedRollbackPrompt.text); }
+        setLoadingEarlierMessages(false); setQuestionBusyId(undefined); setPendingQueuedMessages((current) => { let pendingIndex = -1; for (let index = current.length - 1; index >= 0; index -= 1) if (current[index].status === "scheduling") { pendingIndex = index; break; } return pendingIndex < 0 ? current : current.map((item, index) => index === pendingIndex ? { ...item, status: "failed", error: payload.message } : item); }); }
     };
     const scheduleReconnect = () => {
       if (!active) return;
@@ -1008,14 +1022,14 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
     setActionBusy(true); setStatus("Rolling back latest message");
     try {
       const rollback = await api.rollbackSession(workspace.id, session.id, rollbackEntryId);
-      rollbackDraftRef.current = rollback.id; setDraft(rollback.draft); setSnapshot((current) => current ? { ...current, rollbackEntryId: undefined, rollback } : current); setRollbackEntryId(null); onSessionChanged(); setStatus("Ready"); window.requestAnimationFrame(() => composerTextareaRef.current?.focus());
+      rollbackDraftRef.current = rollback.id; rollbackPromptRef.current = null; setDraft(rollback.draft); setSnapshot((current) => current ? { ...current, rollbackEntryId: undefined, rollback } : current); setRollbackEntryId(null); onSessionChanged(); setStatus("Ready"); window.requestAnimationFrame(() => composerTextareaRef.current?.focus());
     } catch (reason) { setStatus(reason instanceof Error ? reason.message : "Cannot roll back session"); }
     finally { setActionBusy(false); }
   }
   async function restoreRollback() {
     if (!snapshot?.rollback || actionBusy) return;
     setActionBusy(true); setStatus("Restoring rolled back message");
-    try { await api.restoreRollback(workspace.id, session.id); rollbackDraftRef.current = ""; setDraft(""); setSnapshot((current) => current ? { ...current, rollback: undefined } : current); onSessionChanged(); setStatus("Ready"); }
+    try { await api.restoreRollback(workspace.id, session.id); rollbackDraftRef.current = ""; rollbackPromptRef.current = null; setDraft(""); setSnapshot((current) => current ? { ...current, rollback: undefined } : current); onSessionChanged(); setStatus("Ready"); }
     catch (reason) { setStatus(reason instanceof Error ? reason.message : "Cannot restore rolled back message"); }
     finally { setActionBusy(false); }
   }
@@ -1213,6 +1227,7 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
       return;
     }
     if ((!text && attachments.length === 0) || socketRef.current?.readyState !== WebSocket.OPEN || preparingAttachments) return;
+    const rollback = snapshot?.rollback;
     const pendingId = active && !text.startsWith("/") ? crypto.randomUUID() : undefined;
     const pendingMatchText = text || "Review the attached files.";
     if (pendingId) {
@@ -1226,8 +1241,9 @@ export function Chat({ workspace, session, sessions, sessionStatuses, targetMess
       const encoded = await Promise.all(attachments.map(async (attachment) => ({ name: attachment.file.name, mimeType: attachment.file.type || "application/octet-stream", data: await fileData(attachment.file) })));
       followOutputRef.current = true;
       if (!send({ type: "prompt", text, attachments: encoded })) throw new Error("Connection is not ready");
+      if (rollback) rollbackPromptRef.current = { rollbackId: rollback.id, text };
       for (const attachment of attachments) if (attachment.preview) URL.revokeObjectURL(attachment.preview);
-      rollbackDraftRef.current = ""; setSnapshot((current) => current ? { ...current, rollback: undefined } : current); setAttachments([]); setDraft("");
+      setSnapshot((current) => current ? { ...current, rollback: undefined } : current); setAttachments([]); setDraft("");
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "Cannot read attachments";
       if (pendingId) setPendingQueuedMessages((current) => current.map((item) => item.id === pendingId ? { ...item, status: "failed", error: message } : item));

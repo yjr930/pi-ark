@@ -231,6 +231,36 @@ try {
   const branchSwitch = mergeAgentSnapshot(base, { ...appended, messageSliceOffset: undefined });
   assert.equal(branchSwitch.messages.length, 1, "a full snapshot replaces the message list");
 
+  // A rollback snapshot trims the client tail: no messages, and the slice equals the new total.
+  const four: AgentMessage[] = [{ role: "user", content: "One" }, { role: "assistant", content: "Two" }, { role: "user", content: "Three" }, { role: "assistant", content: "Four" }];
+  const wide: AgentSnapshot = { ...base, messages: four, messageNumberOffset: 0, messageSliceOffset: undefined, totalDisplayMessages: 4 };
+  const trimToThree = mergeAgentSnapshot(wide, { ...base, messages: [], messageNumberOffset: 0, messageSliceOffset: 3, totalDisplayMessages: 3 });
+  assert.deepEqual(trimToThree.messages.map((item) => item.content), ["One", "Two", "Three"], "a trim snapshot drops the messages past its slice");
+  assert.equal(trimToThree.totalDisplayMessages, 3);
+  assert.equal(trimToThree.messageNumberOffset, 0);
+  assert.equal(trimToThree.messageSliceOffset, undefined, "a merged view carries no pending slice");
+  const trimToNone = mergeAgentSnapshot(trimToThree, { ...base, messages: [], messageNumberOffset: 0, messageSliceOffset: 0, totalDisplayMessages: 0 });
+  assert.equal(trimToNone.messages.length, 0, "a rollback to the start of the conversation empties the view");
+
+  // A trim while a partial streaming message exists also drops that partial message.
+  const partialMessage: AgentMessage = { role: "assistant", content: [{ type: "text", text: "Partial answer" }], timestamp: 3000 };
+  const trimmedStreaming = mergeAgentSnapshot({ ...wide, messages: [...four, partialMessage] }, { ...base, messages: [], messageNumberOffset: 0, messageSliceOffset: 2, totalDisplayMessages: 2 }, partialMessage);
+  assert.deepEqual(trimmedStreaming.messages.map((item) => item.content), ["One", "Two"], "a trim drops the in-progress message past the new end");
+  assert.equal(trimmedStreaming.messages.includes(partialMessage), false);
+
+  // A trim inside a page window keeps the page start and only drops the tail after the slice.
+  const windowed: AgentSnapshot = { ...base, messages: [{ role: "user", content: "Five" }, { role: "assistant", content: "Six" }, { role: "user", content: "Seven" }], messageNumberOffset: 5, messageSliceOffset: undefined, totalDisplayMessages: 8, hasEarlierMessages: true };
+  const windowedTrim = mergeAgentSnapshot(windowed, { ...base, messages: [], messageNumberOffset: 5, messageSliceOffset: 6, totalDisplayMessages: 6, hasEarlierMessages: true });
+  assert.deepEqual(windowedTrim.messages.map((item) => item.content), ["Five"], "a trim keeps the messages before the slice inside the window");
+  assert.equal(windowedTrim.messageNumberOffset, 5);
+  assert.equal(windowedTrim.hasEarlierMessages, true);
+
+  // A restore appends only the restored tail after the client delivered end.
+  const restored = mergeAgentSnapshot(trimmedStreaming, { ...base, messages: [{ role: "user", content: "Three" }, { role: "assistant", content: "Four" }], messageNumberOffset: 0, messageSliceOffset: 2, totalDisplayMessages: 4 });
+  assert.deepEqual(restored.messages.map((item) => item.content), ["One", "Two", "Three", "Four"], "a restore patch appends the restored tail");
+  const quiet = mergeAgentSnapshot(restored, { ...base, messages: [], messageNumberOffset: 0, messageSliceOffset: 4, totalDisplayMessages: 4 });
+  assert.deepEqual(quiet.messages.map((item) => item.content), ["One", "Two", "Three", "Four"], "a snapshot without new messages keeps the restored view");
+
   console.log("streaming checks passed");
 } finally {
   await agents.dispose().catch(() => undefined);
