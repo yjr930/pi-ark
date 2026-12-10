@@ -468,6 +468,40 @@ export function providerPluginSignature(plugin: ProviderPlugin, instance: Provid
   });
 }
 
+/**
+ * One process-level catalog registry is shared by the Settings ModelRuntime and every Session extension
+ * registration. A Session re-registration reuses the discovered catalog instead of replacing it with an
+ * empty list, and discovery from either path updates the same entry.
+ */
+const providerInstanceModelCaches = new Map<string, ProviderModelCache>();
+
+/** Returns the catalog of one Provider instance, restoring the saved catalog when its signature still matches. */
+export function providerInstanceModelCache(plugin: ProviderPlugin, instance: ProviderInstance, stored?: ProviderModelCacheFile): ProviderModelCache {
+  const signature = providerPluginSignature(plugin, instance);
+  const previous = providerInstanceModelCaches.get(instance.id);
+  if (previous?.signature === signature) return previous;
+  const restored = stored?.instances[instance.id];
+  const cache: ProviderModelCache = restored?.signature === signature
+    ? { signature, models: restored.models, fetchedAt: restored.fetchedAt }
+    : { signature, models: [] };
+  providerInstanceModelCaches.set(instance.id, cache);
+  return cache;
+}
+
+export function forgetProviderInstanceModelCache(instanceId: string): void {
+  providerInstanceModelCaches.delete(instanceId);
+}
+
+/** Writes every registry entry with a discovered catalog; entries of instances with a missing plugin stay in place. */
+export function persistProviderModelCaches(): void {
+  const instances: ProviderModelCacheFile["instances"] = {};
+  for (const [id, cache] of providerInstanceModelCaches) {
+    if (cache.models.length === 0) continue;
+    instances[id] = { signature: cache.signature, models: cache.models, fetchedAt: cache.fetchedAt ?? Date.now() };
+  }
+  void saveProviderModelCache({ version: 1, instances });
+}
+
 export async function listProviderPlugins(): Promise<ProviderPluginsResponse> {
   const { plugins, errors } = await loadProviderPlugins();
   return {
@@ -810,13 +844,12 @@ export async function discoverProviderModels(plugin: ProviderPlugin, apiKey: str
 
 export function createProviderPluginsExtension(): ExtensionFactory {
   return async (pi) => {
-    const catalog = await loadProviderPlugins();
-    const instanceState = await loadProviderInstances();
+    const [catalog, instanceState, stored] = await Promise.all([loadProviderPlugins(), loadProviderInstances(), loadProviderModelCache()]);
     const plugins = new Map(catalog.plugins.map((plugin) => [plugin.id, plugin]));
     for (const instance of instanceState.state.instances) {
       const plugin = plugins.get(instance.plugin);
       if (!plugin) continue;
-      pi.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, { signature: providerPluginSignature(plugin, instance), models: [] }));
+      pi.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, providerInstanceModelCache(plugin, instance, stored), persistProviderModelCaches));
     }
   };
 }

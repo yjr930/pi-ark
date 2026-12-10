@@ -1,6 +1,6 @@
 {
   "name": "@pi-ark/web",
-  "version": "0.1.20-dev.9",
+  "version": "0.1.22-dev.1",
   "private": true,
   "type": "module",
   "scripts": {

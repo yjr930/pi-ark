@@ -6,7 +6,7 @@ import { validateSessionAutomationSettings, type SessionAutomationSettings } fro
 import { resolveModelPreset, resolveModelPresetTier, validateModelPresetSettings, type ModelPreset, type ModelPresetSettings, type ModelPresetTier, type PresetThinkingLevel } from "./model-presets.js";
 import { applyCacheRetention, cacheRetention } from "./cache-retention.js";
 import type { AuthFlowInteraction } from "./auth-flows.js";
-import { createProviderPluginConfig, loadProviderInstances, loadProviderModelCache, loadProviderPlugins, providerInstanceStatePath, providerPluginDir, providerPluginSignature, saveProviderInstances, saveProviderModelCache, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderModelCacheFile, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
+import { createProviderPluginConfig, forgetProviderInstanceModelCache, loadProviderInstances, loadProviderModelCache, loadProviderPlugins, persistProviderModelCaches, providerInstanceModelCache, providerInstanceStatePath, providerPluginDir, saveProviderInstances, uniqueProviderInstanceId, type ProviderInstance, type ProviderModelCache, type ProviderPlugin, type ProviderPluginsResponse } from "./provider-plugins.js";
 
 export interface GlobalAgentDefaultsInput {
   steeringMode: "all" | "one-at-a-time";
@@ -52,7 +52,6 @@ export class SettingsService {
   private providerInstances: ProviderInstance[] = [];
   private providerPluginDiagnostics: Array<{ path: string; message: string }> = [];
   private providerInstanceIds = new Set<string>();
-  private providerModelCaches = new Map<string, ProviderModelCache>();
 
   private constructor(private readonly manager: SettingsManager, private readonly models: ModelRuntime) {}
 
@@ -84,7 +83,6 @@ export class SettingsService {
     const plugins = new Map(this.providerPlugins.map((plugin) => [plugin.id, plugin]));
     for (const providerId of this.providerInstanceIds) this.models.unregisterProvider(providerId);
     this.providerInstanceIds.clear();
-    const nextCaches = new Map<string, ProviderModelCache>();
     const registrations: Array<{ instance: ProviderInstance; plugin: ProviderPlugin; cache: ProviderModelCache }> = [];
     for (const instance of this.providerInstances) {
       const plugin = plugins.get(instance.plugin);
@@ -92,27 +90,17 @@ export class SettingsService {
         this.providerPluginDiagnostics.push({ path: providerInstanceStatePath, message: `Provider "${instance.name}" uses missing plugin "${instance.plugin}"` });
         continue;
       }
-      const signature = providerPluginSignature(plugin, instance);
-      const previous = this.providerModelCaches.get(instance.id);
-      const restored = stored.instances[instance.id];
-      const cache: ProviderModelCache = previous?.signature === signature
-        ? previous
-        : restored?.signature === signature
-          ? { signature, models: restored.models, fetchedAt: restored.fetchedAt }
-          : { signature, models: [] };
-      nextCaches.set(instance.id, cache);
-      registrations.push({ instance, plugin, cache });
+      registrations.push({ instance, plugin, cache: providerInstanceModelCache(plugin, instance, stored) });
     }
-    this.providerModelCaches = nextCaches;
     for (const { instance, plugin, cache } of registrations) {
       try {
-        this.models.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, cache, () => this.persistProviderModelCache()));
+        this.models.registerProvider(instance.id, createProviderPluginConfig(plugin, instance, cache, persistProviderModelCaches));
         this.providerInstanceIds.add(instance.id);
       } catch (error) {
         this.providerPluginDiagnostics.push({ path: plugin.path, message: error instanceof Error ? error.message : String(error) });
       }
     }
-    this.persistProviderModelCache();
+    persistProviderModelCaches();
     await this.applyProviderModelCaches();
   }
 
@@ -120,15 +108,6 @@ export class SettingsService {
   private async applyProviderModelCaches(): Promise<void> {
     if (this.providerInstanceIds.size === 0) return;
     await this.models.refresh({ allowNetwork: false, providers: [...this.providerInstanceIds] });
-  }
-
-  private persistProviderModelCache(): void {
-    const instances: ProviderModelCacheFile["instances"] = {};
-    for (const [id, cache] of this.providerModelCaches) {
-      if (cache.models.length === 0) continue;
-      instances[id] = { signature: cache.signature, models: cache.models, fetchedAt: cache.fetchedAt ?? Date.now() };
-    }
-    void saveProviderModelCache({ version: 1, instances });
   }
 
   /** Fetches the catalogs of the given instances so their models appear without a manual refresh. */
@@ -160,9 +139,8 @@ export class SettingsService {
     const taken = new Set([...this.models.getProviders().map((provider) => provider.id), ...this.providerInstances.map((instance) => instance.id)]);
     const id = uniqueProviderInstanceId(name, taken);
     const instance: ProviderInstance = { id, name, plugin: plugin.id };
-    const signature = providerPluginSignature(plugin, instance);
-    const cache: ProviderModelCache = { signature, models: [] };
-    this.models.registerProvider(id, createProviderPluginConfig(plugin, instance, cache, () => this.persistProviderModelCache()));
+    const cache = providerInstanceModelCache(plugin, instance);
+    this.models.registerProvider(id, createProviderPluginConfig(plugin, instance, cache, persistProviderModelCaches));
     try {
       if (apiKey) await this.models.login(id, "api_key", {
         prompt: async (prompt) => {
@@ -180,7 +158,6 @@ export class SettingsService {
     }
     this.providerInstances = [...this.providerInstances, instance];
     this.providerInstanceIds.add(id);
-    this.providerModelCaches.set(id, cache);
     await this.refreshProviderCatalogs([id]);
     return { providerId: id, global: await this.getGlobal(), preferences: await this.getModelPreferences() };
   }
@@ -194,10 +171,10 @@ export class SettingsService {
     await this.models.logout(providerId).catch(() => undefined);
     this.models.unregisterProvider(providerId);
     this.providerInstanceIds.delete(providerId);
-    this.providerModelCaches.delete(providerId);
+    forgetProviderInstanceModelCache(providerId);
     this.providerInstances = this.providerInstances.filter((candidate) => candidate.id !== providerId);
     await saveProviderInstances({ version: 1, instances: this.providerInstances });
-    this.persistProviderModelCache();
+    persistProviderModelCaches();
     const remaining = this.models.getAvailableSnapshot();
     const enabled = remaining.filter((model) => enabledReferences.has(`${model.provider}/${model.id}`));
     const selected = enabled.length > 0 ? enabled : remaining.slice(0, 1);

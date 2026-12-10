@@ -179,6 +179,34 @@ try {
   }
   assert.deepEqual(modelCache?.instances[created.providerId]?.models.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
 
+  // A Session ResourceLoader registers the same Provider instances on the shared ModelRuntime. The
+  // registration must reuse the discovered catalog instead of replacing it with an empty list.
+  const sessionRuntime = runtime as unknown as { registerProvider(providerId: string, config: unknown): void };
+  // Move the saved catalog aside so only the Session-side discovery can recreate it below.
+  const savedCachePath = `${cachePath}.settings.json`;
+  await rename(cachePath, savedCachePath);
+  const sessionFactory = plugins.createProviderPluginsExtension();
+  await sessionFactory({ registerProvider: (id: string, config: unknown) => sessionRuntime.registerProvider(id, config) } as unknown as Parameters<typeof sessionFactory>[0]);
+  await new Promise((resolveTimer) => setTimeout(resolveTimer, 500));
+  const sessionModelIds = (await service.getSessionModels()).filter((model) => model.provider === created.providerId).map((model) => model.id).sort();
+  assert.deepEqual(sessionModelIds, ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
+  const sessionPreferenceIds = (await service.getModelPreferences()).models.filter((model) => model.provider === created.providerId).map((model) => model.id).sort();
+  assert.deepEqual(sessionPreferenceIds, ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
+  await runtime.refresh({ allowNetwork: true, force: true, providers: [created.providerId], signal: AbortSignal.timeout(30_000) });
+  let sessionCache: { instances: Record<string, { models: Array<{ id: string }> }> } | undefined;
+  const sessionCacheDeadline = Date.now() + 10_000;
+  while (Date.now() < sessionCacheDeadline) {
+    try {
+      const parsed = JSON.parse(await readFile(cachePath, "utf8")) as NonNullable<typeof sessionCache>;
+      if (parsed.instances[created.providerId]) {
+        sessionCache = parsed;
+        break;
+      }
+    } catch {}
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 50));
+  }
+  assert.deepEqual(sessionCache?.instances[created.providerId]?.models.map((model) => model.id).sort(), ["claude-opus-4-8", "gemini-3.8-flash", "gpt-6-sol"]);
+
   // A restarted service must serve the saved catalog without asking the relay again.
   const restarted = await SettingsService.create(directory);
   const restartedModels = (await restarted.getModelPreferences()).models.filter((model) => model.provider === created.providerId);
