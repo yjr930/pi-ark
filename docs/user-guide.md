@@ -684,14 +684,37 @@ Pi-Ark 把项目指令文件交给 Agent 的方式有两种：作为一条隐藏
 
 ### Agent behavior → Session automation
 
-Session automation 控制自动标题与自动分组：
+Session automation 控制自动标题、自动分组与空闲压缩：
 
 - Utility model：命名与分组请求使用的模型。Same as the Session 沿用当前 Session 的模型。
 - Automatic session titles：开启后，普通 Session 在第 1、第 2、第 3 个 turn 结束时生成标题。手动改过标题的 Session 不再自动改名。
 - Automatic session grouping：开启后，未分组的普通 Session 在同样的检查点尝试归入已有的 group。
+- Compact inactive Sessions：开启后，Pi-Ark 在 Session 的不活动时长落在配置的窗口内时自动压缩该 Session 的上下文。默认关闭。
+- Inactive time before compaction：窗口下界，单位为分钟，默认 50。
+- Upper limit for inactive time：窗口上界，单位为分钟，默认 59，必须大于下界。
 - Naming prompt：在会话上下文之后追加的命名指令。该指令不写入会话，也不进入后续请求。
 
-Utility model 与两个开关在更改后立即保存。编辑 Naming prompt 后点击 Save naming prompt，Cancel 恢复已保存内容，Reset to default 恢复内置指令。保存后的设置从下一个 turn 开始生效。
+Utility model、Automatic session titles、Automatic session grouping 与 Compact inactive Sessions 在更改后立即保存。分钟输入框在失去焦点或按下 Enter 时校验并保存，取值范围为 5 到 1440 分钟。编辑 Naming prompt 后点击 Save naming prompt，Cancel 恢复已保存内容，Reset to default 恢复内置指令。保存后的设置从下一个 turn 开始生效。
+
+开启空闲压缩的步骤：
+
+1. 打开 Settings，选择 Agent behavior。
+2. 在 Session automation 中找到 Compact inactive Sessions，打开开关。
+3. 在 Inactive time before compaction 输入不活动时长的下界，默认 50 分钟。
+4. 在 Upper limit for inactive time 输入不活动时长的上界，默认 59 分钟，并确认它大于下界。
+
+Pi-Ark 每 60 秒检查全部 Workspace 的 Session。Session 的不活动时长达到下界且小于上界时，Pi-Ark 在后台用该 Session 当前的模型压缩它的上下文，浏览器没有打开该 Session 时同样执行。
+
+以下 Session 不参与空闲压缩：
+
+- 已归档的 Session。
+- Subagent Session。
+- 没有 message 的 Session。
+- 正在运行、正在压缩、正在执行 bash 命令、正在刷新资源、有进行中的操作、有排队消息、有待办 approval 或待答 question 的 Session。
+- 有运行中的 subagent 任务的 Session。
+- 已经压缩过且压缩之后没有新 message 的 Session。
+
+Session 收到新 message 后重新计时，活动时间未变化的 Session 保持原状。不活动时长达到上界时，Pi-Ark 保持该 Session 原状。Pi-Ark 停止运行期间经过的时间窗口不补做，重启后按当前的不活动时长重新判断。
 
 ### Agent behavior → Agent defaults
 

@@ -585,6 +585,8 @@ export interface SessionAutomationSettings {
   autoName: { enabled: boolean; prompt: string };
   autoGroup: { enabled: boolean };
   utilityModel: { provider: string; id: string } | null;
+  /** Summarizes the Session context in the background when inactivity is at least `minutes` and less than `maxMinutes`. */
+  idleCompact: { enabled: boolean; minutes: number; maxMinutes: number };
 }
 
 export interface SessionAutomationResponse {

@@ -8,7 +8,8 @@ import type { WebSocket } from "ws";
 import type { WorkspaceDefinition } from "./config.js";
 import { ensureWorkspaceState, loadGlobalPreferences, piArkAgentDir } from "./config.js";
 import { getSessionMetadata, listSessionGroups, removeSessionMetadata, setSessionMetadata } from "./session-metadata.js";
-import { readSessionList } from "./session-list.js";
+import { readSessionList, type SessionListInfo } from "./session-list.js";
+import { idleCompactionErrorOutcome, IDLE_COMPACTION_SWEEP_MS, isIdleCompactionCandidate, shouldIdleCompactSession, type IdleCompactionState } from "./session-idle-compaction.js";
 import { cacheRetention, parseCacheRetention } from "./cache-retention.js";
 import { createGlobalSettingsManager, type SettingsService } from "./settings.js";
 import { saveAttachments, type IncomingAttachment, type SavedAttachment } from "./attachments.js";
@@ -299,11 +300,18 @@ export class AgentService {
   private idleSweep?: ReturnType<typeof setInterval>;
   private sweepTask?: Promise<number>;
   private sweeping = false;
+  private idleCompactSweep?: ReturnType<typeof setInterval>;
+  private idleCompactTask?: Promise<number>;
+  private idleCompacting = false;
+  /** Handle of the compaction that the running sweep executes, so shutdown can abort it. */
+  private idleCompactingHandle?: AgentHandle;
+  /** Time of the last failed idle compaction per Session, used for an in-process backoff. */
+  private readonly idleCompactionFailures = new Map<string, number>();
   private disposed = false;
 
   private readonly sessionReader: SessionReader;
 
-  constructor(private readonly settings: SettingsService, private readonly workspaces: Pick<WorkspaceService, "get"> & Partial<Pick<WorkspaceService, "currentRegistration">>, private readonly memory?: WorkspaceMemory, private readonly ensureMemoryStore?: (workspace: WorkspaceDefinition) => Promise<string>) {
+  constructor(private readonly settings: SettingsService, private readonly workspaces: Pick<WorkspaceService, "get" | "list"> & Partial<Pick<WorkspaceService, "currentRegistration">>, private readonly memory?: WorkspaceMemory, private readonly ensureMemoryStore?: (workspace: WorkspaceDefinition) => Promise<string>) {
     this.sessionReader = new SessionReader(workspaces, (workspace, sessionId) => this.handles.get(this.key(workspace, sessionId))?.session.sessionManager);
     this.subagents = new SubagentService(this.sessionReader, async (workspace, manager, configuration) => (await this.instantiate(workspace, manager, configuration)).session, (workspace, run) => {
       const runs = this.subagents.store.state(workspace, run.parentSessionId).runs;
@@ -329,6 +337,8 @@ export class AgentService {
     this.idleSweep = setInterval(() => this.runIdleSweep(), SESSION_IDLE_SWEEP_MS);
     // The sweep must not keep the process alive when the server shuts down.
     this.idleSweep.unref();
+    this.idleCompactSweep = setInterval(() => this.runIdleCompactionSweep(), IDLE_COMPACTION_SWEEP_MS);
+    this.idleCompactSweep.unref();
   }
 
   private key(workspace: WorkspaceDefinition, sessionId: string): string {
@@ -982,15 +992,25 @@ export class AgentService {
     await this.withRuntimeOperation(handle, async () => {
       if (!handle.session.isIdle) throw Object.assign(new Error("Stop the running task before compacting the context."), { statusCode: 409 });
       if (handle.session.isCompacting) throw Object.assign(new Error("This Session is already compacting."), { statusCode: 409 });
-      this.beginActivity(handle, "compact");
-      try {
-        await handle.session.compact(instructions?.trim() || undefined);
-        handle.updateRevision += 1;
-      } catch (error) {
-        this.finishActivity(handle, "compact", "error", error instanceof Error ? error.message : "Compaction failed");
-        throw error;
-      }
+      await this.compactSessionRuntime(handle, instructions?.trim() || undefined);
     });
+  }
+
+  /**
+   * Compacts one loaded Session inside an operation that the caller already owns. The manual route
+   * and the idle sweep share this body, so both record the activity, the revision, the timing entry
+   * and the failure the same way.
+   */
+  private async compactSessionRuntime(handle: AgentHandle, instructions?: string) {
+    this.beginActivity(handle, "compact");
+    try {
+      const result = await handle.session.compact(instructions);
+      handle.updateRevision += 1;
+      return result;
+    } catch (error) {
+      this.finishActivity(handle, "compact", "error", error instanceof Error ? error.message : "Compaction failed");
+      throw error;
+    }
   }
 
   private assertRuntimeAvailable(handle: AgentHandle): void {
@@ -1591,10 +1611,18 @@ export class AgentService {
     handle.lastUsedAt = Date.now();
   }
 
+  /** Whether a Session runs subagent work, owns a detached result, or is itself an active subagent task. */
+  private hasActiveSubagentWork(workspace: WorkspaceDefinition, sessionId: string): boolean {
+    const subagents = this.subagents.store.state(workspace, sessionId);
+    return subagents.managed
+      || this.subagents.managesSession(workspace, sessionId)
+      || this.subagents.hasDetached(workspace, sessionId)
+      || subagents.runs.some((run) => run.tasks.some((task) => isSubagentActive(task.state)));
+  }
+
   private idleEvictionState(handle: AgentHandle, now: number): IdleEvictionState {
     const workspace = handle.workspace;
     const sessionId = handle.session.sessionId;
-    const subagents = this.subagents.store.state(workspace, sessionId);
     const source = this.subagents.store.findTask(workspace, sessionId);
     const sessionFile = handle.session.sessionFile;
     return {
@@ -1608,16 +1636,38 @@ export class AgentService {
       pendingMessages: handle.session.pendingMessageCount,
       rebuildingQueue: handle.rebuildingQueue,
       runtimeRunning: handle.runtimeState === "running",
-      subagentActive: subagents.managed
-        || this.subagents.managesSession(workspace, sessionId)
-        || this.subagents.hasDetached(workspace, sessionId)
-        || subagents.runs.some((run) => run.tasks.some((task) => isSubagentActive(task.state))),
+      subagentActive: this.hasActiveSubagentWork(workspace, sessionId),
       closing: Boolean(handle.closing),
       resourceReloading: Boolean(handle.resourceReload),
       reopenable: (sessionFile !== undefined && existsSync(sessionFile)) || Boolean(source && !source.task.deleted),
       lastUsedAt: handle.lastUsedAt,
       now,
       timeoutMs: SESSION_IDLE_TIMEOUT_MS,
+    };
+  }
+
+  /**
+   * The idle compaction guard state of a loaded Session. `ownOperations` excludes the operation of
+   * the caller itself, so the same predicate runs before and inside its runtime operation.
+   */
+  private idleCompactionState(workspace: WorkspaceDefinition, handle: AgentHandle, session: SessionListInfo, now: number, settings: { minutes: number; maxMinutes: number }, ownOperations = 0): IdleCompactionState {
+    return {
+      idle: handle.session.isIdle,
+      compacting: handle.session.isCompacting,
+      bashRunning: handle.session.isBashRunning,
+      runtimeRunning: handle.runtimeState === "running",
+      activeOperations: Math.max(0, handle.activeOperations - ownOperations),
+      queueLength: handle.queue.length,
+      pendingMessages: handle.session.pendingMessageCount,
+      pendingQuestions: handle.pendingQuestions.size,
+      pendingApprovals: handle.pendingApprovals.size,
+      subagentActive: this.hasActiveSubagentWork(workspace, handle.session.sessionId),
+      closing: Boolean(handle.closing),
+      resourceReloading: Boolean(handle.resourceReload),
+      modifiedAt: session.modified,
+      minutes: settings.minutes,
+      maxMinutes: settings.maxMinutes,
+      now,
     };
   }
 
@@ -1657,6 +1707,174 @@ export class AgentService {
       console.info(`[session-eviction] ${JSON.stringify({ workspaceId: handle.workspace.id, sessionId, idleMs, processes })}`);
     }
     return evicted;
+  }
+
+  /** Starts one idle compaction sweep when the timer fires and no sweep is running. */
+  private runIdleCompactionSweep(): void {
+    if (this.disposed || this.idleCompacting) return;
+    this.idleCompacting = true;
+    const sweep = this.sweepIdleCompactions().catch((error: unknown) => {
+      console.warn("[idle-compaction] Sweep failed", error);
+      return 0;
+    }).finally(() => {
+      this.idleCompacting = false;
+      if (this.idleCompactTask === sweep) this.idleCompactTask = undefined;
+    });
+    this.idleCompactTask = sweep;
+  }
+
+  /**
+   * Compacts the context of Sessions whose inactivity is inside the configured window. The sweep
+   * reads the settings once, processes candidates sequentially and continues after a failure.
+   */
+  private async sweepIdleCompactions(): Promise<number> {
+    const settings = (await loadGlobalPreferences()).sessionAutomation.idleCompact;
+    if (!settings.enabled) return 0;
+    let compacted = 0;
+    for (const workspace of this.workspaces.list()) {
+      // A shutdown ends the sweep instead of starting compactions that the wait would have to cover.
+      if (this.disposed) break;
+      try { compacted += await this.compactInactiveSessions(workspace, settings); }
+      catch (error) { console.warn(`[idle-compaction] Sweep failed for Workspace ${workspace.id}`, error); }
+    }
+    return compacted;
+  }
+
+  /** Compacts the inactive Sessions of one Workspace that still await an attempt. */
+  private async compactInactiveSessions(workspace: WorkspaceDefinition, settings: { minutes: number; maxMinutes: number }): Promise<number> {
+    const sessionDir = await ensureWorkspaceState(workspace);
+    const [sessions, metadata] = await Promise.all([readSessionList(workspace.path, sessionDir), getSessionMetadata(workspace), this.subagents.store.load(workspace)]);
+    let compacted = 0;
+    for (const session of sessions) {
+      // A shutdown stops the sweep between Sessions, so no new model request starts.
+      if (this.disposed) break;
+      const now = Date.now();
+      const key = this.key(workspace, session.id);
+      if (!isIdleCompactionCandidate({
+        modifiedAt: session.modified,
+        messageCount: session.messageCount,
+        archived: metadata[session.id]?.archived === true,
+        subagent: Boolean(this.subagents.store.state(workspace, session.id).origin) || Boolean(this.subagents.store.findTask(workspace, session.id)),
+        mark: metadata[session.id]?.idleCompactActivityAt,
+        failedAt: this.idleCompactionFailures.get(key),
+        now,
+        minutes: settings.minutes,
+        maxMinutes: settings.maxMinutes,
+      })) continue;
+      try { if (await this.compactIdleSession(workspace, session, now, settings)) compacted += 1; }
+      catch (error) {
+        this.idleCompactionFailures.set(key, Date.now());
+        console.warn(`[idle-compaction] Session ${session.id} failed`, error);
+      }
+    }
+    return compacted;
+  }
+
+  /**
+   * Compacts one inactive Session. A Session without a loaded handle is opened for the compaction
+   * and released afterwards, unless a user or another operation took it over meanwhile.
+   */
+  private async compactIdleSession(workspace: WorkspaceDefinition, session: SessionListInfo, now: number, settings: { minutes: number; maxMinutes: number }): Promise<boolean> {
+    const sessionId = session.id;
+    const key = this.key(workspace, sessionId);
+    const idleMs = now - session.modified.getTime();
+    const loaded = this.handles.get(key);
+    let handle = loaded;
+    if (!handle) {
+      try { handle = await this.getOrOpen(workspace, sessionId); }
+      catch (error) {
+        this.idleCompactionFailures.set(key, Date.now());
+        console.warn(`[idle-compaction] Could not open Session ${sessionId}`, error);
+        this.logIdleCompaction({ workspaceId: workspace.id, sessionId, idleMs, outcome: "error", detail: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
+    }
+    // A user or another operation may own the Session now; a connected client wins over the sweep.
+    if (this.handles.get(key) !== handle || handle.closing) return false;
+    if (!loaded && handle.clients.size > 0) return false;
+    if (!shouldIdleCompactSession(this.idleCompactionState(workspace, handle, session, Date.now(), settings))) return false;
+    // A Session that was already compacted and has no message after its last compaction has nothing
+    // left to compact. Record the attempt so a later window does not open it again.
+    if (!this.hasMessagesAfterCompaction(handle)) {
+      this.logIdleCompaction({ workspaceId: workspace.id, sessionId, idleMs, outcome: "nothing", detail: "No messages after the last compaction" });
+      await this.markIdleCompactionAttempt(workspace, sessionId, session);
+      if (!loaded) await this.releaseIdleCompactedHandle(handle);
+      return false;
+    }
+    let attempt: { outcome: "compacted"; tokensBefore?: number; estimatedTokensAfter?: number } | { outcome: "nothing" | "error"; detail?: string } | { outcome: "skipped"; detail?: string };
+    // Opening the Session may have taken long enough for a shutdown to start. Tracking and starting
+    // the compaction are synchronous, so this check covers the gap before the handle is abortable.
+    if (this.disposed) return false;
+    // The sweep tracks its running compaction, so `dispose()` can abort it instead of waiting for
+    // the summarization request to finish.
+    this.idleCompactingHandle = handle;
+    try {
+      attempt = await this.withRuntimeOperation(handle, async () => {
+        // Re-check inside the operation: only the operation of this attempt may be active.
+        if (!shouldIdleCompactSession(this.idleCompactionState(workspace, handle, session, Date.now(), settings, 1))) return { outcome: "skipped" as const };
+        if (!loaded && handle.clients.size > 0) return { outcome: "skipped" as const };
+        try {
+          const result = await this.compactSessionRuntime(handle);
+          return {
+            outcome: "compacted" as const,
+            ...(typeof result.tokensBefore === "number" ? { tokensBefore: result.tokensBefore } : {}),
+            ...(typeof result.estimatedTokensAfter === "number" ? { estimatedTokensAfter: result.estimatedTokensAfter } : {}),
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { outcome: idleCompactionErrorOutcome(message), detail: message };
+        }
+      });
+    } catch {
+      // The handle closed or started a resource reload before this operation was accepted.
+      return false;
+    } finally {
+      if (this.idleCompactingHandle === handle) this.idleCompactingHandle = undefined;
+    }
+    if (attempt.outcome === "skipped") return false;
+    this.logIdleCompaction({ workspaceId: workspace.id, sessionId, idleMs, ...attempt });
+    if (attempt.outcome === "error") this.idleCompactionFailures.set(key, Date.now());
+    else {
+      this.idleCompactionFailures.delete(key);
+      // The mark stores the Session's last message activity time. A compaction appends entries without
+      // a new message time, so the mark keeps the unchanged Session out of later windows.
+      await this.markIdleCompactionAttempt(workspace, sessionId, session);
+    }
+    // A handle that was loaded before the sweep stays loaded, even when clients are connected.
+    if (!loaded) await this.releaseIdleCompactedHandle(handle);
+    return attempt.outcome === "compacted";
+  }
+
+  /** Whether the active branch of a Session has a message after its last compaction entry. */
+  private hasMessagesAfterCompaction(handle: AgentHandle): boolean {
+    const branch = handle.session.sessionManager.getBranch();
+    const compactionIndex = branch.findLastIndex((entry) => entry.type === "compaction");
+    return branch.slice(compactionIndex + 1).some((entry) => entry.type === "message");
+  }
+
+  /** Records the last message activity time for which idle compaction ran, so later windows skip it. */
+  private async markIdleCompactionAttempt(workspace: WorkspaceDefinition, sessionId: string, session: SessionListInfo): Promise<void> {
+    try { await setSessionMetadata(workspace, sessionId, { idleCompactActivityAt: session.modified.toISOString() }); }
+    catch (error) { console.warn(`[idle-compaction] Could not record the attempt for ${sessionId}`, error); }
+  }
+
+  /**
+   * Releases a runtime that the sweep opened for a compaction. A Session that a user or another
+   * operation took over stays loaded.
+   */
+  private async releaseIdleCompactedHandle(handle: AgentHandle): Promise<void> {
+    const key = this.key(handle.workspace, handle.session.sessionId);
+    if (this.handles.get(key) !== handle || handle.closing || handle.clients.size > 0 || handle.activeOperations > 0) return;
+    const release = this.teardownHandle(handle, { closeReason: "Idle compaction" });
+    // Opening the Session waits for this teardown, like it waits for an idle eviction.
+    this.evictions.set(key, release);
+    void release.finally(() => { if (this.evictions.get(key) === release) this.evictions.delete(key); }).catch(() => undefined);
+    try { await release; }
+    catch (error) { console.warn(`[idle-compaction] Release failed for ${handle.session.sessionId}`, error); }
+  }
+
+  private logIdleCompaction(payload: { workspaceId: string; sessionId: string; idleMs: number; outcome: "compacted" | "nothing" | "error"; detail?: string; tokensBefore?: number; estimatedTokensAfter?: number }): void {
+    console.info(`[idle-compaction] ${JSON.stringify(payload)}`);
   }
 
   async closeWorkspace(workspace: WorkspaceDefinition): Promise<void> {
@@ -1732,7 +1950,13 @@ export class AgentService {
     this.disposed = true;
     if (this.idleSweep) clearInterval(this.idleSweep);
     this.idleSweep = undefined;
-    await this.sweepTask?.catch(() => undefined);
+    if (this.idleCompactSweep) clearInterval(this.idleCompactSweep);
+    this.idleCompactSweep = undefined;
+    // The sweep stops between Sessions once disposed. An already running compaction is aborted here,
+    // so waiting for the sweep does not wait for its model request.
+    try { this.idleCompactingHandle?.session.abortCompaction(); }
+    catch (error) { console.warn("[idle-compaction] Abort on shutdown failed", error); }
+    await Promise.all([this.sweepTask?.catch(() => undefined), this.idleCompactTask?.catch(() => undefined)]);
     for (const handle of this.handles.values()) this.subagents.cancelDetached(handle.workspace, handle.session.sessionId);
     await this.subagents.dispose();
     await Promise.allSettled([...this.opening.values()]);

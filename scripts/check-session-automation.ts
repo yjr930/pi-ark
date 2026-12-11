@@ -74,13 +74,14 @@ try {
   assert.equal(defaults.autoGroup.enabled, false);
   assert.equal(defaults.utilityModel, null);
   assert.equal(defaults.autoName.prompt, DEFAULT_AUTO_NAME_PROMPT);
-  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } }), { autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, utilityModel: { provider: "fake", id: "other-model" } });
+  assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, idleCompact: { enabled: true, minutes: 20, maxMinutes: 30 }, utilityModel: { provider: "fake", id: "other-model" } }), { autoName: { enabled: false, prompt: "Name this session." }, autoGroup: { enabled: true }, idleCompact: { enabled: true, minutes: 20, maxMinutes: 30 }, utilityModel: { provider: "fake", id: "other-model" } });
   assert.deepEqual(normalizeSessionAutomationSettings(null), defaults);
   assert.deepEqual(normalizeSessionAutomationSettings({ autoName: { prompt: "   " } }), defaults);
-  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " " }, autoGroup: { enabled: false }, utilityModel: null }), /must not be empty/);
-  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "x".repeat(4001) }, autoGroup: { enabled: false }, utilityModel: null }), /4000 characters/);
-  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, utilityModel: { provider: "", id: "x" } }), /provider and model/);
-  assert.deepEqual(validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " Name this session. " }, autoGroup: { enabled: false }, utilityModel: null }), { autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, utilityModel: null });
+  const idleCompact = { enabled: false, minutes: 50, maxMinutes: 59 };
+  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " " }, autoGroup: { enabled: false }, idleCompact, utilityModel: null }), /must not be empty/);
+  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "x".repeat(4001) }, autoGroup: { enabled: false }, idleCompact, utilityModel: null }), /4000 characters/);
+  assert.throws(() => validateSessionAutomationSettings({ autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, idleCompact, utilityModel: { provider: "", id: "x" } }), /provider and model/);
+  assert.deepEqual(validateSessionAutomationSettings({ autoName: { enabled: true, prompt: " Name this session. " }, autoGroup: { enabled: false }, idleCompact, utilityModel: null }), { autoName: { enabled: true, prompt: "Name this session." }, autoGroup: { enabled: false }, idleCompact, utilityModel: null });
 
   // The grouping instruction lists existing groups with example titles.
   assert.equal(groupingInstruction([{ id: "a", name: "Work" }], new Map([["a", ["Sprint planning"]]])), [

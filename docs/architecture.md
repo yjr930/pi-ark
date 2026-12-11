@@ -101,6 +101,7 @@ docs/               产品、架构、使用和集成文档
 | Attachments | `apps/server/src/attachments.ts` | 限额检查、文件名清理、保存和 image content 转换 |
 | Session metadata | `apps/server/src/session-metadata.ts` | Pin、Archive、group、group 顺序、名称来源、自动检查点记录和串行原子写入 |
 | Session automation | `apps/server/src/session-automation.ts`、`session-automation-settings.ts` | 检查点任务队列、Session 上下文与指令拼装、模型请求、结果解析与写入；设置默认值、归一化与保存校验 |
+| Session idle compaction | `apps/server/src/session-idle-compaction.ts` | 空闲窗口判定、候选过滤、runtime 跳过条件、尝试标记比较与压缩错误归类 |
 | Workspace Notebook | `apps/server/src/workspace-notebook.ts` | Workspace 临时笔记的读取与串行原子写入 |
 | Workspace Memory | `apps/server/src/workspace-memory.ts`、`memory-settings.ts`、`memory-routes.ts`、`agent-tools/memory.ts`、`agent-tools/memory-prompt.ts` | 默认值与覆盖选项、记忆条目、用户确认、来源检查、主动提议提示词和请求时召回 |
 | File search | `apps/server/src/file-search.ts` | Workspace 文件清单缓存、关键词打分与输入框文件补全查询 |
@@ -418,6 +419,18 @@ Composer 的文件补全调用 `FileSearchIndex.search()`。每个 Workspace 在
 
 `POST /api/workspaces/:workspaceId/sessions/:sessionId/autoname` 调用 `AgentService.autoName()`，直接执行一次命名请求，忽略开关与 `nameSource`，不写入检查点记录。
 
+### Session automation 的空闲压缩
+
+`AgentService` 通过独立的 `IDLE_COMPACTION_SWEEP_MS`（60 秒）定时器扫描全部 Workspace，定时器用 `unref()` 注册。每轮扫描读取 `preferences.sessionAutomation.idleCompact`；开关关闭时该轮扫描结束。候选过滤由 `session-idle-compaction.ts` 的 `isIdleCompactionCandidate()` 完成：Session 需要有 message、未归档、不是 Subagent Session、`idleCompactActivityAt` 不同于当前活动时间，并且不在 30 分钟（`IDLE_COMPACTION_ERROR_BACKOFF_MS`）的失败等待期内。空闲时间取自 `readSessionList()` 的 `modified`，窗口为 `minutes <= 空闲时间 < maxMinutes`。
+
+打开 runtime 之后，`shouldIdleCompactSession()` 检查空闲窗口与 handle 的活动状态，包含 `isIdle`、`isCompacting`、`isBashRunning`、runtime state、`activeOperations`、queue、`pendingMessageCount`、待答 question、待办 approval、subagent 工作、closing 与资源刷新。判定在 `withRuntimeOperation()` 内重复执行，operation 内的判定把本次操作从 `activeOperations` 中扣除，因此同时存在的其他操作会阻止压缩。压缩期间 `activeOperations` 为 1，空闲回收的判定因此不通过。
+
+加载中的 Session 就地压缩并保持加载；扫描打开的 Session 在压缩尝试产生 `compacted`、`nothing` 或 `error` 结果之后通过 `teardownHandle(handle, { closeReason: "Idle compaction" })` 释放，operation 内判定为 `skipped` 时 runtime 保持加载。释放登记在 `evictions` 中，期间到达的打开请求等待该释放。压缩调用与 `/compact` 共用的 `compactSessionRuntime()`，因此同样记录 Session activity、`COMPACTION_TIMING_TYPE` 耗时、update revision 与 snapshot，使用 Session 当前的模型，并且不携带自定义指令。
+
+`hasMessagesAfterCompaction()` 在压缩前检查活动分支：最后一个 `compaction` entry 之后没有 `message` entry 时，本次尝试记为 `nothing` 并写入尝试标记。尝试标记保存在 `<workspace>/.pi-ark/sessions-meta.json` 的 `idleCompactActivityAt` 字段，值为尝试时的最后一条 message 活动时间（ISO 时间）；活动时间未变化的 Session 在后续窗口与进程重启后都不再打开。压缩意外失败时不写标记，进程内记录 30 分钟等待期。
+
+每次尝试输出以 `[idle-compaction]` 开头的结构化日志，字段为 `workspaceId`、`sessionId`、`idleMs`、`outcome`（`compacted`、`nothing` 或 `error`）与可选的 `detail`，成功压缩时附加 `tokensBefore` 与 `estimatedTokensAfter`。`dispose()` 清除空闲压缩的定时器、中止进行中的压缩，并等待扫描在 Workspace 与 Session 之间结束。详见 [Session 空闲压缩设计](design-idle-compaction.md)。
+
 ### Snapshot
 
 连接成功后，Server 立即发送 snapshot。Snapshot message 来源是当前活动 branch 的 display projection；每条持久化 message 附加短 Message ID 和 source entry ID，assistant message 还附加 model context window。普通连接从最新约 100 条 messages 所在的 turn boundary 开始发送。带 `message` query 的 permalink 连接从包含目标 Message ID 的页面开始发送；带 `start` query 的缓存恢复连接从浏览器已经加载的全局 offset 开始发送。连接后的首次 snapshot、分页后的 snapshot 与 resource reload 后的 snapshot 包含完整 display window；带 `stream=2` query 的连接在运行期间接收的后续权威 snapshot 通常只包含自上次投递以来新增或移除的 messages，并用 `messageSliceOffset` 标明本次 slice 的全局起点。Rollback 与 restore 对 `stream=2` 客户端优先发送尾部 patch，见 [Rollback 与 Restore](#rollback-与-restore)。连接未带 `stream=2` 时，Server 按旧协议发送完整 display window 和携带完整 partial message 的 `message_update`，因此服务更新前进行的旧页面继续正常工作。若连接建立时 Session 正在生成回复，Server 在初始 snapshot 之后补发一次携带完整 partial message 的 `message_start`，使新连接补齐已经生成的内容，随后继续接收增量 `message_update`。
@@ -569,7 +582,7 @@ AgentSession 通过 `createAgentSession({ modelRuntime: settings.modelRuntime })
 
 Global settings 分布在以下文件：
 
-- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认、模型预设、Session automation 和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
+- Workspace registry 和共享 `preferences`（Global prompt append、Files preferences、Terminal shell 设置、Skills 停用清单、Memory 全局默认值、删除审批全局默认、模型预设、Session automation（自动标题、自动分组与空闲压缩）和默认 prompt cache retention）：`PI_ARK_HOME/config.json`。
 - Enabled models、default provider/model/thinking、queue modes、compaction 和 retry：`PI_ARK_AGENT_DIR/settings.json`。
 - Credentials：`PI_ARK_AGENT_DIR/auth.json`。
 - Custom models：`PI_ARK_AGENT_DIR/models.json`。
@@ -780,7 +793,7 @@ Workspace 注册记录的 `memoryStoreId` 指向对应的 Memory 文件。新注
 | `<workspace>/.pi/skills/` | 兼容位置，Pi 自身读取的 Workspace skill |
 | `<workspace>/.pi/mcp.json` | 兼容位置，项目级 MCP server 定义 |
 | `<workspace>/.agents/skills/` | 兼容位置，Pi 从工作区到仓库根目录读取的 skill |
-| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups 与 group 顺序、Session 的 prompt cache retention 覆盖、名称来源（`nameSource`）、自动命名与自动分组已处理的检查点编号（`autoNameTurns`、`autoGroupTurns`） |
+| `<workspace>/.pi-ark/sessions-meta.json` | Pin、Archive、groups 与 group 顺序、Session 的 prompt cache retention 覆盖、名称来源（`nameSource`）、自动命名与自动分组已处理的检查点编号（`autoNameTurns`、`autoGroupTurns`）、空闲压缩尝试标记（`idleCompactActivityAt`） |
 | `<workspace>/.pi-ark/settings.json` | Workspace 级删除审批覆盖；缺失 `approvals` 时继承全局 |
 | `<workspace>/.pi-ark/attachments/<session>/` | Session attachments |
 
@@ -897,7 +910,7 @@ interface TerminalInfo {
 | GET/PUT | `/api/settings/preferences` | GET 返回归一化的共享 preferences（包含 `agent.projectInstructions`、`terminal`、`memory`、`approvals` 和 `cacheRetention`）；PUT 使用仅含 `files` 的 payload 更新 Files preferences |
 | PUT | `/api/settings/cache-retention` | Body 为 `{ value }`，保存默认 prompt cache retention 并返回 `{ cacheRetention }` |
 | PUT | `/api/settings/approvals` | 使用 `{ deleteCommands, deleteCommandsDenyMessage }` 更新全局删除审批配置 |
-| GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题与自动分组设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名指令长度与辅助模型是否属于已启用模型 |
+| GET/PUT | `/api/settings/session-automation` | 读取或保存自动标题、自动分组与空闲压缩设置；返回 `{ settings, defaultPrompt }`，PUT 校验开关、命名指令长度、空闲窗口（5 到 1440 分钟的整数，上界大于下界）与辅助模型是否属于已启用模型 |
 | GET/PUT | `/api/workspaces/:workspaceId/approvals` | 读取或保存 Workspace 审批覆盖；`useGlobal: true` 清除覆盖 |
 | GET/PUT | `/api/settings/terminal` | GET 与 PUT 均返回 `{ settings, profiles, platform }`；PUT body 为 `{ shell, executable, args, env }`，保存 Global Terminal 设置 |
 | GET | `/api/settings/release` | Pi-Ark、bundled pi core、安装状态、路径、命令、latest release 和 `updateProgress` |
@@ -1142,7 +1155,7 @@ npm run release:build
 
 `check:release-process` 使用隔离 Git repository、bare remote 和受控的 GitHub API 响应，检查构建来源、候选准备、源码修正、中断恢复、tag 冲突、候选安装包复用和正式交付清单；该命令包含在 `check:behavior` 中。
 
-`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。`check-steering` 使用真实 SDK Session 与受控模型响应，覆盖 Queue 转为 Steering 后的投递标记、display projection 的 `steering` 标志、Run 内分段，以及 reload activity 的 running 与 done snapshot。`check-approval-settings` 覆盖全局默认、Workspace 覆盖、继承与旧布尔迁移；`check-tool-approval-loop` 覆盖三种审批模式的运行时行为。
+`check:behavior` 里的 Session 资源刷新检查使用真实 SDK、模拟的模型响应和本地 stdio MCP server，覆盖资源变更后的工具调用、会话状态保留与并发请求。`check-steering` 使用真实 SDK Session 与受控模型响应，覆盖 Queue 转为 Steering 后的投递标记、display projection 的 `steering` 标志、Run 内分段，以及 reload activity 的 running 与 done snapshot。`check-approval-settings` 覆盖全局默认、Workspace 覆盖、继承与旧布尔迁移；`check-tool-approval-loop` 覆盖三种审批模式的运行时行为。`check-session-idle-compaction` 使用真实 `AgentService`、临时 Workspace 与受控模型响应，覆盖空闲窗口边界、设置归一化与校验、每个跳过条件、尝试标记、扫描打开的 Session、加载中的 Session、关闭时的中止与 dispose 之后的扫描。
 
 `check:setup` 检查 setup 的参数与环境变量、TLS certificate、密码摘要与 HTTPS。`check:platform` 检查平台默认路径、release state、staging 与路径迁移。`check:release -- <artifact-dir>` 使用解压后的原生 artifact 执行 portable 安装 smoke，并确认服务重启后已有 auth cookie 仍有效；设置 `PI_ARK_SMOKE_ROLLBACK=1` 后还会覆盖版本切换与 rollback 的数据保留，Release workflow 使用该设置。
 

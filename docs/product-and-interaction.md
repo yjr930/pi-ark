@@ -242,9 +242,10 @@ Composer 支持三种召唤方式：输入 `/` 打开内置命令、skill 与扩
 
 ### Session 操作进度
 
-`/compact`、`/reload` 和 SDK 自动触发的 compaction 在 conversation 末尾使用同一条 Session activity 行提供进度。
+`/compact`、`/reload`、SDK 自动触发的 compaction 和空闲压缩在 conversation 末尾使用同一条 Session activity 行提供进度。
 
 - compact 开始时显示 `Compacting context` 与 spinner；完成后该行由 Compact 行替代，Compact 行继续展示压缩摘要、token 用量和耗时。失败或取消时显示 `Compaction failed` 或 `Compaction stopped` 和原因，保留到下一次发送 message。
+- 空闲压缩在浏览器打开该 Session 时同样显示这条进度行。浏览器没有打开该 Session 时，压缩在后台完成，页面不显示进度；之后打开该 Session 时，会话里已有对应的 Compact 行，Session activity 行不补显示这次压缩。
 - reload 开始时显示 `Reloading session resources` 与 spinner；完成后更新为 `Session resources reloaded` 和耗时，失败时显示 `Reload failed` 和原因。结果行保留到下一次发送 message。
 - activity 由 Server 放进 snapshot，所有已连接 client 看到同一状态；页面刷新或重新连接后，运行中的操作继续显示进度。compact 的最终记录是持久化的 Compact message；reload 的最终记录保留在当前 Session runtime 中。
 
@@ -320,7 +321,7 @@ Settings 中的 Server 设置由实例保存，其中 Memory 提供全局默认�
 
 - Appearance：Theme 区域使用紧凑的色样按钮（Ark Dark、Graphite、Midnight、Paper、Snow）；Text size 区域用滑杆调整全部界面文字的整体倍率，范围 90% 到 130%，并列出七个字号等级的名称、用途与当前像素值；Sidebar 区域包含 Working session count 开关；Conversation 区域包含 Hide reasoning 和 Keep line breaks。这些设置都保存在当前浏览器，改动立即生效。
 - Models & providers：Provider 插件与自定义 Provider 实例、Provider credential 管理、write-only API key、subscription login、模型清单刷新与插件模型发现、模型可见清单、default model、default thinking level 和 default prompt cache retention。
-- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Project instructions（注入方式开关、检测到的文件清单、附加文本与注入文本预览）、Session automation（辅助模型、自动标题、自动分组与命名 prompt）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
+- Agent behavior：全局 System prompt append、按需展开的 effective prompt preview、可选 replacement/append 文件路径、Project instructions（注入方式开关、检测到的文件清单、附加文本与注入文本预览）、Session automation（辅助模型、自动标题、自动分组、空闲压缩开关与空闲时间窗口）、Steering、Follow-up、automatic compaction、automatic retry 和删除命令的全局/Workspace 审批配置。
 - Memory：全局默认值、Workspace 覆盖选项和主动提议提示词预览。
 - Skills：Built-in、Global 与当前 Workspace 的 skill 列表和启用状态。
 - MCP：MCP server 列表、启用开关、连接状态、诊断与浏览器运行时。
@@ -362,9 +363,17 @@ Preview injected instructions 只在开关打开时出现，展开后显示将�
 
 ### Session automation
 
-**Settings → Agent behavior → Session automation** 管理自动标题与自动分组。区块包含 Utility model 选择器、Automatic session titles 开关、Automatic session grouping 开关与 Naming prompt 编辑区。初始状态为自动标题开启、自动分组关闭、Utility model 使用 Same as the Session。
+**Settings → Agent behavior → Session automation** 管理自动标题、自动分组与空闲压缩。区块包含 Utility model 选择器、Automatic session titles 开关、Automatic session grouping 开关、Compact inactive Sessions 开关、Inactive time before compaction 与 Upper limit for inactive time 输入框，以及 Naming prompt 编辑区。初始状态为自动标题开启、自动分组关闭、空闲压缩关闭、Utility model 使用 Same as the Session，空闲时间取默认值 50 与 59 分钟。
 
-Utility model 与两个开关在更改后立即保存，保存结果显示在页面顶部。Utility model 的第一项是 Same as the Session；其余选项来自已启用的模型，选择结果用于命名与分组请求。
+Utility model、Automatic session titles、Automatic session grouping 与 Compact inactive Sessions 在更改后立即保存，保存结果显示在页面顶部。Utility model 的第一项是 Same as the Session；其余选项来自已启用的模型，选择结果用于命名与分组请求。
+
+Compact inactive Sessions 控制空闲压缩。开关说明表示 Pi-Ark 在 Session 的不活动时长达到 Inactive time before compaction 且小于 Upper limit for inactive time 时压缩该 Session 的上下文，压缩作为后台工作执行，浏览器没有打开该 Session 时同样执行。开关切换后立即保存，成功提示为 `Idle compaction enabled.` 或 `Idle compaction disabled.`。
+
+Inactive time before compaction 与 Upper limit for inactive time 是数值输入框，初始值为 50 与 59，取值范围为 5 到 1440 分钟，Upper limit for inactive time 必须大于 Inactive time before compaction。输入框在失去焦点或按下 Enter 时提交。合法的值立即保存，页面顶部显示 `Idle compaction time saved.` 或 `Idle compaction upper limit saved.`。值与已保存值相同时页面只整理输入框的显示内容。不是整数或超出 5 到 1440 时，输入框下方显示 `Enter a whole number of minutes from 5 to 1440.`，输入内容恢复为已保存的值。下界大于等于上界时，页面显示 `The value must be less than Upper limit for inactive time (<maxMinutes> minutes).`。上界小于等于下界时，页面显示 `The value must be greater than Inactive time before compaction (<minutes> minutes).`。
+
+开关关闭时输入框仍然可以编辑，保存期间输入框不可操作，开关仍然可以点击。
+
+空闲压缩只处理未归档、不属于 Subagent、存在 message 且当前没有运行中工作的 Session。Session 的不活动时长达到上界时 Pi-Ark 保持原状，进程停止期间经过的时间窗口不补做。
 
 Naming prompt 使用代码编辑样式的文本框，指令会附加在会话上下文之后发送。该指令不写入会话记录，后续模型请求也不包含它。Save naming prompt 在内容为空、超过 4000 个字符或与已保存内容一致时不可操作；Reset to default 把文本框恢复为内置指令，仍需保存。保存失败时区块内显示原因。
 

@@ -5,8 +5,8 @@ import { ensureWorkspaceState, type WorkspaceDefinition } from "./config.js";
 
 export interface SessionGroup { id: string; name: string }
 export type SessionNameSource = "auto" | "user";
-export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; modelPreset?: string; nameSource?: SessionNameSource; autoNameTurns?: number[]; autoGroupTurns?: number[]; updatedAt: string }
-export type SessionMetadataPatch = Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention" | "modelPreset" | "nameSource" | "autoNameTurns" | "autoGroupTurns">>;
+export interface SessionMetadata { pinned: boolean; archived: boolean; groups: string[]; cacheRetention?: CacheRetentionValue; modelPreset?: string; nameSource?: SessionNameSource; autoNameTurns?: number[]; autoGroupTurns?: number[]; /** ISO time of the Session's last message activity at which idle compaction was attempted. */ idleCompactActivityAt?: string; updatedAt: string }
+export type SessionMetadataPatch = Partial<Pick<SessionMetadata, "pinned" | "archived" | "groups" | "cacheRetention" | "modelPreset" | "nameSource" | "autoNameTurns" | "autoGroupTurns" | "idleCompactActivityAt">>;
 interface SessionMetadataStore { version: 2; groups: SessionGroup[]; sessions: Record<string, SessionMetadata> }
 const writeQueues = new Map<string, Promise<unknown>>();
 
@@ -14,6 +14,12 @@ const writeQueues = new Map<string, Promise<unknown>>();
 export function normalizeAutomationTurns(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter((turn): turn is number => Number.isInteger(turn) && turn >= 1 && turn <= 3))].sort((left, right) => left - right);
+}
+
+/** Attempt marks are ISO dates of the Session's last message activity; a value that does not parse as a date is dropped. */
+export function normalizeIdleCompactActivityAt(value: unknown): string | undefined {
+  const milliseconds = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : undefined;
 }
 
 function metadataPath(workspace: WorkspaceDefinition): string {
@@ -25,7 +31,8 @@ function normalizeMetadata(value: Partial<SessionMetadata> | undefined): Session
   const nameSource = value?.nameSource === "auto" || value?.nameSource === "user" ? value.nameSource : undefined;
   const autoNameTurns = normalizeAutomationTurns(value?.autoNameTurns);
   const autoGroupTurns = normalizeAutomationTurns(value?.autoGroupTurns);
-  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), ...(typeof value?.modelPreset === "string" && value.modelPreset ? { modelPreset: value.modelPreset } : {}), ...(nameSource ? { nameSource } : {}), ...(autoNameTurns.length ? { autoNameTurns } : {}), ...(autoGroupTurns.length ? { autoGroupTurns } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
+  const idleCompactActivityAt = normalizeIdleCompactActivityAt(value?.idleCompactActivityAt);
+  return { pinned: Boolean(value?.pinned), archived: Boolean(value?.archived), groups: Array.isArray(value?.groups) ? [...new Set(value.groups.filter((id): id is string => typeof id === "string"))] : [], ...(retention ? { cacheRetention: retention } : {}), ...(typeof value?.modelPreset === "string" && value.modelPreset ? { modelPreset: value.modelPreset } : {}), ...(nameSource ? { nameSource } : {}), ...(autoNameTurns.length ? { autoNameTurns } : {}), ...(autoGroupTurns.length ? { autoGroupTurns } : {}), ...(idleCompactActivityAt ? { idleCompactActivityAt } : {}), updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : new Date(0).toISOString() };
 }
 
 async function readStore(workspace: WorkspaceDefinition): Promise<SessionMetadataStore> {
@@ -71,6 +78,9 @@ export async function setSessionMetadata(workspace: WorkspaceDefinition, session
     const metadata = { ...previous, ...patch, groups: patch.groups ? [...new Set(patch.groups)] : previous.groups, ...(patch.autoNameTurns ? { autoNameTurns: normalizeAutomationTurns(patch.autoNameTurns) } : {}), ...(patch.autoGroupTurns ? { autoGroupTurns: normalizeAutomationTurns(patch.autoGroupTurns) } : {}), updatedAt: new Date().toISOString() };
     if (!metadata.cacheRetention) delete metadata.cacheRetention;
     if (!metadata.modelPreset) delete metadata.modelPreset;
+    const idleCompactActivityAt = normalizeIdleCompactActivityAt(metadata.idleCompactActivityAt);
+    if (idleCompactActivityAt) metadata.idleCompactActivityAt = idleCompactActivityAt;
+    else delete metadata.idleCompactActivityAt;
     store.sessions[sessionId] = metadata;
     return metadata;
   });
