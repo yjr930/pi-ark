@@ -28,6 +28,10 @@ import { readWorkspaceNotebook, saveWorkspaceNotebook } from "./workspace-notebo
 import { WorkspaceMemory } from "./workspace-memory.js";
 import { registerMemoryRoutes } from "./memory-routes.js";
 import { loadProjectInstructionsSettings, projectInstructionsContent } from "./project-instructions.js";
+import { installSseEventNameNormalization } from "./sse-event-names.js";
+
+// The Right Code relay closes failed streams with frames that carry no `event:` line, which the Anthropic SSE reader drops.
+installSseEventNameNormalization();
 
 const previousAgentDir = process.env.PI_ARK_MIGRATE_AGENT_DIR || process.env.PI_CODING_AGENT_DIR;
 await ensurePiArkAgentState(previousAgentDir);

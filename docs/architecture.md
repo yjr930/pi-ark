@@ -81,6 +81,7 @@ docs/               产品、架构、使用和集成文档
 | MCP | `apps/server/src/mcp.ts` | `mcp.json` 初始化、server 列表（含工作区 `.pi/mcp.json`）、启用状态、浏览器运行时状态与安装 |
 | Extensions | `apps/server/src/extensions.ts` | 内置与用户扩展目录扫描、加载结果与诊断、扩展工具名收集和空闲 Session 重载 |
 | Provider plugins | `apps/server/src/provider-plugins.ts` | Provider 插件文件扫描与校验、实例存储、模型目录缓存、Provider 配置生成、模型发现与协议映射 |
+| Relay SSE event names | `apps/server/src/sse-event-names.ts` | 进程启动时安装 `fetch` 的流处理，为缺少 `event:` 行且负载 `type` 属于 Anthropic 事件集合的 SSE 帧补上同名事件行，使 `@earendil-works/pi-ai` 按事件名接收到这些帧 |
 | Internal links | `apps/server/src/internal-links.ts` | Web 与 Server 共用的 Workspace、Session 和 Message 内部链接解析与生成 |
 | Session display | `apps/server/src/session-display.ts` | 完整活动分支的 display projection、短 Message ID、Compact 统计和旧数字目标的定位 |
 | Compact statistics | `apps/server/src/compaction-stats.ts` | 按压缩时的 projection 估算上下文组成，并关联压缩耗时 |

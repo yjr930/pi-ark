@@ -142,3 +142,5 @@ Provider 插件定义一种 Provider 类型，例如 Right Code。用户可以�
 - 插件已更新但模型仍用旧地址：点击 Reload provider plugins，再点击 Refresh models。
 - 模型的上下文窗口或输出上限与模型实际能力不一致：先看 Pi 模型目录里的同名模型是否已经更新，再点击 Refresh models 重新取值；目录没有的模型才由 `contextWindowRules` 与 `maxTokensRules` 决定。
 - 模型缺少 `xhigh` 或 `max` 思考档位：这些档位来自 Pi 模型目录的 `thinkingLevelMap`，目录未命中的模型需要插件在 `modelDefaults` 里自己定义才可选。
+- 渠道在流里返回不带 `event:` 行的 `upstream_error` 帧：Pi-Ark 为这类帧补上事件名，Session 显示渠道返回的错误文本，例如 `Upstream access forbidden, please contact administrator`。下一步按渠道侧的访问权限排查。
+- 报错为 `Anthropic stream ended before message_stop` 且 thinking 块为空：通常是渠道在完成本轮之前关闭了流。先确认该渠道当前是否可用，再重试本轮请求。

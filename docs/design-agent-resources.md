@@ -86,6 +86,16 @@ SettingsService 启动时读取插件、实例与保存的模型目录，对每�
 
 Right Code 默认插件使用 `https://rightapi.io/v1`、`https://rightapi.io/v1/models` 与 `https://rightapi.io/models/public`。每个 Right Code 渠道创建一个实例并使用该渠道的 API key。Claude 使用 Messages，GPT、Codex 与 Grok 使用 Responses，Gemini 使用 Gemini 原生，DeepSeek、GLM、Kimi 与 MiniMax 优先 Messages。插件参数由用户维护，更新后点击 Reload provider plugins。
 
+#### 中转站流的 event 行归一化
+
+部分中转站的 SSE 帧只写 `data:` 行，不带 `event:` 行，而 `@earendil-works/pi-ai` 按事件名接收帧。Server 在读取流时为这一类帧补上事件行。
+
+补齐的条件是帧里没有 `event:` 行，并且 JSON 负载的 `type` 属于 Anthropic 事件集合：`message_start`、`message_delta`、`message_stop`、`content_block_start`、`content_block_delta`、`content_block_stop`、`ping` 与 `error`。Server 按该 `type` 补上同名的 `event:` 行，帧内其他字节保持原样；已有 `event:` 行的帧与 OpenAI 兼容的负载保持原样。
+
+实现位于 `apps/server/src/sse-event-names.ts`，由 `apps/server/src/index.ts` 在进程启动时安装；行为检查是 `scripts/check-sse-event-names.ts`，随 `check:behavior` 执行。
+
+Right Code 渠道在失败的流里返回 `data: {"type":"error","error":{"type":"upstream_error","message":"Upstream access forbidden, please contact administrator"}}`，不带 event 行。pi-ai 丢弃未命名的帧之后，Session 只显示 `Anthropic stream ended before message_stop`；补齐事件行之后，该帧以 `error` 事件进入 pi-ai，Session 保存的错误文本是渠道返回的原文。
+
 ## 3. 目录与发布布局
 
 ```text
