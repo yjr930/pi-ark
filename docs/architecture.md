@@ -1159,7 +1159,7 @@ npm run release:build
 
 `check:setup` 检查 setup 的参数与环境变量、TLS certificate、密码摘要与 HTTPS。`check:platform` 检查平台默认路径、release state、staging 与路径迁移。`check:release -- <artifact-dir>` 使用解压后的原生 artifact 执行 portable 安装 smoke，并确认服务重启后已有 auth cookie 仍有效；设置 `PI_ARK_SMOKE_ROLLBACK=1` 后还会覆盖版本切换与 rollback 的数据保留，Release workflow 使用该设置。
 
-`check:subagents` 使用真实 SDK Session 与受控模型响应，覆盖并发限制、图片引用、结果截取、历史分支、停止、删除、恢复与工具注册，也覆盖 steering 消息结束委派等待后工具返回 `status: "running"`、子任务继续运行、结果只回送一次、Stop 取消分离委派的结果。`check:subagent-message` 使用同样的夹具，覆盖 steer 投递与子会话 transcript、interrupt 的中止与同一任务记录重发、queued 与 unknown 目标的拒绝、`isError` 规则；该脚本包含在 `check:behavior` 中。`check:subagents-ui` 构建项目，并自动创建临时 HTTPS 实例，使用临时数据目录与独立端口执行任务面板和双向导航的 Chromium 检查。设置 `PI_ARK_CHECK_FULL_UI=1` 后，该临时实例还会执行现有的 `check:ui` 脚本。
+`check:subagents` 使用真实 SDK Session 与受控模型响应，覆盖并发限制、图片引用、结果截取、历史分支、停止、删除、恢复与工具注册，也覆盖 steering 消息结束委派等待后工具返回 `status: "running"`、子任务继续运行、结果只回送一次、Stop 取消分离委派的结果。`check:subagent-message` 使用同样的夹具，覆盖 steer 投递与子会话 transcript、interrupt 的中止与同一任务记录重发、queued 与 unknown 目标的拒绝、`isError` 规则；该脚本包含在 `check:behavior` 中。`check:subagents-ui` 构建项目，并自动创建临时 HTTPS 实例，使用临时数据目录与独立端口执行任务面板和双向导航的 Chromium 检查。设置 `PI_ARK_CHECK_FULL_UI=1` 后，该临时实例还会执行现有的 `check:ui` 脚本。`check:model-presets-ui` 使用解压后的 artifact 或项目构建，自动创建临时 HTTPS 实例，打开 Session information 面板并检查 Model preset 菜单是否被祖先元素裁剪，检查菜单选项是否可以点击，并检查所选预设是否写入 `.pi-ark/sessions-meta.json`，设置 `PI_ARK_CHECK_VIEWPORT`（格式 `<width>x<height>`）后使用指定的浏览器视口。
 
 `check:file-links` 覆盖路径解析、文件访问规则、分片识别、队列去重、内存缓存、持久化确认结果的装载与有效期以及取消。`check:file-links-ui` 使用独立实例检查原文首显、延迟确认期间的输入响应、文件及目录跳转、相对链接、刷新、新标签页与长消息的批量处理。
 

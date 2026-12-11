@@ -1,6 +1,6 @@
 {
   "name": "pi-ark",
-  "version": "0.1.22-dev.5",
+  "version": "0.1.22-dev.6",
   "private": true,
   "description": "Workspace-oriented web interface for the pi coding agent",
   "type": "module",
@@ -27,6 +27,7 @@
     "check:file-links-ui": "node scripts/check-file-links-ui.mjs",
     "check:subagents": "tsx scripts/check-subagents.ts",
     "check:model-presets": "tsx scripts/check-model-presets.ts",
+    "check:model-presets-ui": "node scripts/check-model-presets-ui.mjs",
     "check:release-progress": "tsx scripts/check-release-progress.ts",
     "check:release-update-ui": "npm run build && node scripts/check-release-update-ui.mjs",
     "check:streaming": "tsx scripts/check-streaming.ts",
