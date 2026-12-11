@@ -85,6 +85,7 @@ docs/               产品、架构、使用和集成文档
 | Session display | `apps/server/src/session-display.ts` | 完整活动分支的 display projection、短 Message ID、Compact 统计和旧数字目标的定位 |
 | Compact statistics | `apps/server/src/compaction-stats.ts` | 按压缩时的 projection 估算上下文组成，并关联压缩耗时 |
 | Session reader | `apps/server/src/session-reader.ts` | Workspace 摘要、Session 分页、Message 定位、前后文和长内容续读 |
+| Session list | `apps/server/src/session-list.ts` | Session 列表的增量缓存，失效判断依据文件的 `size` 与 `mtimeMs`，并发请求共享一次扫描，首条 user message 最多保留 2000 个字符 |
 | Pi-Ark link tool | `apps/server/src/agent-tools/read-pi-ark-link.ts` | `read_pi_ark_link` 的参数、输出 schema、说明和执行入口 |
 | Subagent tool | `apps/server/src/agent-tools/subagent.ts` | 任务委派的参数、档位菜单、结果状态与进度回调 |
 | Model presets | `apps/server/src/model-presets.ts` | 模型预设与档位的归一化、校验、内置默认预设和档位解析 |
@@ -281,6 +282,8 @@ Server 每 60 秒执行一次空闲检查，定时器用 `unref()` 注册，所�
 ### Session 创建与恢复
 
 新 Session 使用 `SessionManager.create(workspace.path, sessionDir)`。恢复使用 `SessionManager.open(jsonlPath, sessionDir)`，查找目标文件使用 `SessionManager.findById(workspace.path, sessionId, sessionDir)`，不遍历全部 Session 文件；重命名、归档与删除同样按 Session ID 定位文件。Workspace session directory 固定为 `<workspace>/.pi-ark/sessions/`。新 Session 在出现首条 user 或 assistant message 之前没有 JSONL 文件，因此不进入 Session 列表；Web 在该 Session 的首条 user message `message_end` 到达时重新读取 Session 列表，使新建的 Session 在发送消息后立即出现在侧栏。点击内部链接时，Web 在浏览器缓存的 Session 列表已包含目标 Session 的情况下直接使用该列表，不等待 Server 返回列表。
+
+Session 列表由 `apps/server/src/session-list.ts` 的 `readSessionList()` 生成。该函数为每个 session directory 保存一份按绝对路径索引的文件缓存。缓存项记录文件大小以及修改时间，还记录解析时刻以及解析结果。文件的 `size` 与 `mtimeMs` 未变化时直接复用缓存项。文件发生变化且距上次解析已经过 1000 ms 时，该函数重新解析这个文件。未满刷新间隔时沿用上一次解析结果。新建文件立即解析。该函数从缓存与列表移除已删除文件。并发请求针对同一个 session directory 共享一次扫描。返回数据不包含 message 正文。`firstMessage` 保留首条 user message 的文本，长度最多 2000 个字符。该函数过滤 header 的 `cwd` 解析后与 Workspace 路径不同的文件。
 
 创建 AgentSession 时，AgentService 加载以下输入：
 
@@ -769,7 +772,7 @@ Workspace 注册记录的 `memoryStoreId` 指向对应的 Memory 文件。新注
 
 | 路径 | 内容 |
 |---|---|
-| `<workspace>/.pi-ark/sessions/*.jsonl` | pi session tree |
+| `<workspace>/.pi-ark/sessions/*.jsonl` | pi session tree；Session 列表按文件缓存解析结果并依据 `size` 与 `mtimeMs` 更新缓存项 |
 | `<workspace>/.pi-ark/subagent-runs/*.json` | 委派关系、配置快照、状态、结果引用与用量 |
 | `<workspace>/.pi-ark/notebook.md` | Workspace Notebook 的 UTF-8 Markdown 文本 |
 | `<workspace>/.pi-ark/skills/` | Workspace user skills |
